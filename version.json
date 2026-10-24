@@ -1,5 +1,5 @@
 {
-  "version": "0.5.3",
-  "mudancas": "O reconhecimento de voz responde mais rápido e descarta áudio fraco ou sem fala clara. Consultas locais usam palavras inteiras, respostas rápidas não engolem pedidos longos e o JARVIS segue instruções claras para editar o próprio projeto sem afirmar alterações não feitas.",
-  "aprendizados": "Correspondências por trechos de palavras causavam consultas erradas, e transcrição lenta ou sem filtros podia transformar ruídos em comandos."
+  "version": "0.5.4",
+  "mudancas": "A captação aceita fala mais baixa e não descarta gravações válidas só por terem volume médio baixo. O Whisper small é o padrão para português e a detecção de palmas ficou mais sensível.",
+  "aprendizados": "Uma trava de volume médio rejeitava palavras curtas e o Whisper base reduzia a precisão em português. A captação deve equilibrar volume, ruído ambiente e duração da fala."
 }

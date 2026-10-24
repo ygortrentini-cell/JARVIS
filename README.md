@@ -18,7 +18,7 @@ Em uma instalação nova, copie `config.example.py` para `config.py` e ajuste o 
 - Saudação falada ao iniciar com o estado atual de CPU, memória e armazenamento; o microfone só volta a escutar depois que ela termina.
 - Captura de fala adaptada ao ruído ambiente, que ignora picos isolados e encerra a gravação pouco depois de a fala terminar.
 - Detecta duas palmas com uma janela de leitura mais precisa, descarta o estalo para não o enviar como fala e aciona “Back In Black” no Spotify em segundo plano, sem fala do JARVIS; a janela do Spotify é iniciada oculta.
-- Reconhecimento de voz mais rápido com Whisper base, descarte de trechos fracos ou sem fala clara e correção contextual de erros comuns.
+- Reconhecimento de voz em português com Whisper small por padrão, início ajustado para microfones baixos e filtro para trechos sem fala clara; o Whisper base pode ser selecionado para priorizar velocidade.
 - Respostas com o Ollama e o modelo configurado em `config.py`.
 - Leitura com a voz neural Piper Cadu em português do Brasil, de timbre mais grave, com cadência mais medida e execução local; se o modelo não estiver disponível, tenta a Piper Faber e depois a voz masculina do Windows.
 - Comandos locais para abrir e fechar programas, pesquisar na web, consultar notícias recentes, calcular expressões e consultar recursos do computador.
@@ -52,7 +52,7 @@ As ferramentas de programação leem e alteram arquivos de texto apenas dentro d
 
 ## Dependências
 
-Instale os pacotes listados em `requirements.txt`. A voz Piper usa os arquivos em `assets/voz/`; o modelo Cadu é distribuído sob licença MIT e os dados de voz do cartão do modelo estão sob CC0. Para respostas de IA, o Ollama precisa estar instalado e em execução, com o modelo selecionado em `config.py` disponível localmente. O microfone requer os pacotes de áudio e um dispositivo de entrada válido em `AUDIO_DEVICE`. O modo rápido usa Whisper base; configure `MODO_VOZ_RAPIDA = False` para usar o valor de `MODELO_WHISPER`.
+Instale os pacotes listados em `requirements.txt`. A voz Piper usa os arquivos em `assets/voz/`; o modelo Cadu é distribuído sob licença MIT e os dados de voz do cartão do modelo estão sob CC0. Para respostas de IA, o Ollama precisa estar instalado e em execução, com o modelo selecionado em `config.py` disponível localmente. O microfone requer os pacotes de áudio e um dispositivo de entrada válido em `AUDIO_DEVICE`. O modo rápido usa Whisper base; `MODO_VOZ_RAPIDA = False` mantém o Whisper small, que costuma reconhecer melhor português.
 
 ## Publicar uma versão para o atualizador
 

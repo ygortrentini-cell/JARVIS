@@ -1,4 +1,6 @@
+import re
 import time
+from collections import Counter
 
 import numpy as np
 import config as configuracao
@@ -15,10 +17,10 @@ from modules.util import corrigir_transcricao
 
 
 COMANDO_DUAS_PALMAS = "__JARVIS_DUAS_PALMAS__"
-LIMIAR_PALMA_PICO = float(getattr(configuracao, "LIMIAR_PALMA_PICO", 0.10))
-LIMIAR_PALMA_CREST = float(getattr(configuracao, "LIMIAR_PALMA_CREST", 3.8))
+LIMIAR_PALMA_PICO = float(getattr(configuracao, "LIMIAR_PALMA_PICO", 0.06))
+LIMIAR_PALMA_CREST = float(getattr(configuracao, "LIMIAR_PALMA_CREST", 3.0))
 INTERVALO_PALMAS = float(getattr(configuracao, "INTERVALO_PALMAS", 1.5))
-MODO_VOZ_RAPIDA = bool(getattr(configuracao, "MODO_VOZ_RAPIDA", True))
+MODO_VOZ_RAPIDA = bool(getattr(configuracao, "MODO_VOZ_RAPIDA", False))
 MODELO_WHISPER_ATIVO = "base" if MODO_VOZ_RAPIDA else MODELO_WHISPER
 
 
@@ -73,6 +75,22 @@ class Audio:
         media_silencio = sum(silencios) / len(silencios) if silencios else 0.0
         return media - (0.25 * media_silencio)
 
+    @staticmethod
+    def _transcricao_repetitiva(texto):
+        palavras = re.findall(r"\w+", str(texto).casefold())
+        if len(palavras) < 12:
+            return False
+
+        contagens = Counter(palavras)
+        if contagens.most_common(1)[0][1] >= max(8, len(palavras) * 0.4):
+            return True
+
+        pares = Counter(zip(palavras, palavras[1:]))
+        return any(
+            repeticoes >= 4 and repeticoes * 2 >= len(palavras) * 0.5
+            for repeticoes in pares.values()
+        )
+
     def ouvir(self):
 
         if not self.disponivel:
@@ -82,10 +100,10 @@ class Audio:
         taxa = 16000
         duracao_bloco = 0.02
         quadros_bloco = int(taxa * duracao_bloco)
-        limiar_voz = LIMIAR_VOZ
-        # Encurta a espera após a fala no modo rápido, sem remover a opção
-        # configurada para quem prefere pausas maiores entre frases.
-        pausa_final = min(PAUSA_FINAL, 0.85) if MODO_VOZ_RAPIDA else PAUSA_FINAL
+        # O valor local pode ser alto para microfones de baixo volume; limite-o
+        # para que a fala baixa continue iniciando a gravação.
+        limiar_voz = min(LIMIAR_VOZ, 0.0025)
+        pausa_final = min(PAUSA_FINAL, 0.85)
         espera_inicial = 4.0
         blocos = []
         pre_audio = []
@@ -120,7 +138,7 @@ class Audio:
                         ruido_ambiente * 5,
                         limiar_voz * 20,
                     )
-                    limiar_energia = max(0.008, ruido_ambiente * 2, limiar_voz * 1.4)
+                    limiar_energia = max(0.003, ruido_ambiente * 1.5, limiar_voz * 1.2)
                     crista = pico / max(energia, 1e-6)
                     impulso = (
                         pico >= limiar_pico
@@ -135,7 +153,7 @@ class Audio:
                         )
                         if primeira_palma is None or intervalo > INTERVALO_PALMAS:
                             primeira_palma = agora
-                        elif intervalo >= 0.10:
+                        elif intervalo >= 0.18:
                             return COMANDO_DUAS_PALMAS
 
                         # Não deixe o estalo isolado virar fala para o Whisper.
@@ -204,9 +222,8 @@ class Audio:
 
         audio = np.concatenate(blocos).astype(np.float32, copy=False)
         duracao_audio = len(audio) / taxa
-        energia_audio = float(np.sqrt(np.mean(audio * audio)))
-        if duracao_audio < 0.18 or energia_audio < limiar_voz * 0.8:
-            print("⚠ Áudio curto ou fraco demais; ignorando para evitar falso comando.")
+        if duracao_audio < 0.18:
+            print("⚠ Áudio curto demais para transcrever; ignorando este trecho.")
             return ""
 
         tempo_gravacao = round(time.monotonic() - inicio_gravacao, 2)
@@ -235,7 +252,7 @@ class Audio:
                 segmento
                 for segmento in segmentos
                 if segmento.get("no_speech_prob") is None
-                or float(segmento["no_speech_prob"]) < 0.65
+                or float(segmento["no_speech_prob"]) < 0.85
             ]
             texto_bruto = (
                 " ".join(segmento.get("text", "") for segmento in segmentos_fala).strip()
@@ -254,11 +271,12 @@ class Audio:
             )
             if (
                 not texto_bruto
-                or media_silencio >= 0.65
-                or pontuacao is not None and pontuacao < -0.85
+                or media_silencio >= 0.85
+                or pontuacao is not None and pontuacao < -1.05
+                or self._transcricao_repetitiva(texto_bruto)
             ):
                 texto_bruto = ""
-                print("⚠ Transcrição incerta ou sem fala clara; ignorando o áudio.")
+                print("⚠ Transcrição incerta, sem fala ou repetitiva; ignorando o áudio.")
 
             texto = corrigir_transcricao(texto_bruto)
 

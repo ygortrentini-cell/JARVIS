@@ -7,15 +7,15 @@ IDIOMA = "pt"
 # None seleciona o microfone padrão do Windows.
 AUDIO_DEVICE = None
 MODELO_WHISPER = "small"
-# Usa o Whisper base para responder mais rápido; False respeita MODELO_WHISPER.
-MODO_VOZ_RAPIDA = True
+# Usa o Whisper base para responder mais rápido; small costuma reconhecer melhor PT-BR.
+MODO_VOZ_RAPIDA = False
 TEMPO_GRAVACAO = 25
-LIMIAR_VOZ = 0.0035
+LIMIAR_VOZ = 0.0025
 PAUSA_FINAL = 0.85
 # Duas palmas: reduza o pico se o microfone tiver dificuldade para detectar o gesto;
 # aumente-o se ruídos do ambiente acionarem o gesto sem querer.
-LIMIAR_PALMA_PICO = 0.10
-LIMIAR_PALMA_CREST = 3.8
+LIMIAR_PALMA_PICO = 0.06
+LIMIAR_PALMA_CREST = 3.0
 INTERVALO_PALMAS = 1.5
 
 VELOCIDADE_VOZ = 1.03
