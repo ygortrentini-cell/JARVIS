@@ -18,6 +18,8 @@ COMANDO_DUAS_PALMAS = "__JARVIS_DUAS_PALMAS__"
 LIMIAR_PALMA_PICO = float(getattr(configuracao, "LIMIAR_PALMA_PICO", 0.10))
 LIMIAR_PALMA_CREST = float(getattr(configuracao, "LIMIAR_PALMA_CREST", 3.8))
 INTERVALO_PALMAS = float(getattr(configuracao, "INTERVALO_PALMAS", 1.5))
+MODO_VOZ_RAPIDA = bool(getattr(configuracao, "MODO_VOZ_RAPIDA", True))
+MODELO_WHISPER_ATIVO = "base" if MODO_VOZ_RAPIDA else MODELO_WHISPER
 
 
 class Audio:
@@ -34,8 +36,16 @@ class Audio:
             import whisper
 
             self.sd = sd
-            self.modelo = whisper.load_model(MODELO_WHISPER)
-            print("✓ Sistema de áudio carregado.")
+            try:
+                self.modelo = whisper.load_model(MODELO_WHISPER_ATIVO)
+                modelo_carregado = MODELO_WHISPER_ATIVO
+            except Exception:
+                if MODELO_WHISPER_ATIVO == MODELO_WHISPER:
+                    raise
+                self.modelo = whisper.load_model(MODELO_WHISPER)
+                modelo_carregado = MODELO_WHISPER
+                print(f"⚠ Whisper base indisponível; usando Whisper {MODELO_WHISPER}.")
+            print(f"✓ Sistema de áudio carregado (Whisper {modelo_carregado}).")
         except Exception as erro:
             self.erro = str(erro)
             print(f"Áudio indisponível: {erro}")
@@ -73,11 +83,14 @@ class Audio:
         duracao_bloco = 0.02
         quadros_bloco = int(taxa * duracao_bloco)
         limiar_voz = LIMIAR_VOZ
-        pausa_final = PAUSA_FINAL
+        # Encurta a espera após a fala no modo rápido, sem remover a opção
+        # configurada para quem prefere pausas maiores entre frases.
+        pausa_final = min(PAUSA_FINAL, 0.85) if MODO_VOZ_RAPIDA else PAUSA_FINAL
         espera_inicial = 4.0
         blocos = []
         pre_audio = []
         falando = False
+        blocos_inicio_fala = 0
         silencio = 0.0
         ruido_ambiente = 0.0
         blocos_calibracao = 0
@@ -157,19 +170,19 @@ class Audio:
                     elif energia < limiar_voz:
                         ruido_ambiente = (ruido_ambiente * 0.95) + (energia * 0.05)
 
-                    limiar_inicio = max(
-                        limiar_voz,
-                        min(ruido_ambiente * 1.8, limiar_voz * 1.25),
-                    )
+                    limiar_inicio = max(limiar_voz, ruido_ambiente * 2.2)
                     if energia >= limiar_inicio:
-                        blocos.extend(pre_audio)
-                        falando = True
+                        blocos_inicio_fala += 1
+                        # Um estalo ou clique isolado não deve iniciar uma
+                        # gravação; 60 ms de energia contínua confirmam fala.
+                        if blocos_inicio_fala >= 3:
+                            blocos.extend(pre_audio)
+                            falando = True
+                    else:
+                        blocos_inicio_fala = 0
                 else:
                     blocos.append(bloco)
-                    limiar_fim = max(
-                        limiar_voz * 0.55,
-                        min(ruido_ambiente * 1.25, limiar_voz * 0.9),
-                    )
+                    limiar_fim = max(limiar_voz * 0.55, ruido_ambiente * 1.35)
                     if energia < limiar_fim:
                         silencio += duracao_bloco
                     else:
@@ -190,6 +203,12 @@ class Audio:
             return ""
 
         audio = np.concatenate(blocos).astype(np.float32, copy=False)
+        duracao_audio = len(audio) / taxa
+        energia_audio = float(np.sqrt(np.mean(audio * audio)))
+        if duracao_audio < 0.18 or energia_audio < limiar_voz * 0.8:
+            print("⚠ Áudio curto ou fraco demais; ignorando para evitar falso comando.")
+            return ""
+
         tempo_gravacao = round(time.monotonic() - inicio_gravacao, 2)
         print(f"⏱ Tempo de gravação: {tempo_gravacao}s")
 
@@ -197,48 +216,51 @@ class Audio:
 
         try:
 
-            prompt = (
-                "Conversa em português do Brasil. O assistente se chama Jarvis. "
-                "Comandos e termos comuns: mostrar o sistema, consultar CPU, memória RAM, "
-                "bateria e disco; me fale das notícias; abrir e fechar programas; "
-                "abra o Brave e pesquise sobre algo; computador, Windows, Brave, Chrome, "
-                "navegador, pesquisar, arquivos, código e sistema."
-            )
             opcoes = {
                 "language": IDIOMA,
                 "fp16": False,
                 "condition_on_previous_text": False,
-                "initial_prompt": prompt,
+                "no_speech_threshold": 0.6,
+                "logprob_threshold": -1.0,
             }
             resultado = self.modelo.transcribe(
                 audio,
                 **opcoes,
-                temperature=(0.0, 0.2, 0.4),
+                temperature=0.0,
             )
 
             pontuacao = self._pontuacao_transcricao(resultado)
-            if not resultado.get("text", "").strip() or (
-                pontuacao is not None and pontuacao < -0.75
+            segmentos = resultado.get("segments") or []
+            segmentos_fala = [
+                segmento
+                for segmento in segmentos
+                if segmento.get("no_speech_prob") is None
+                or float(segmento["no_speech_prob"]) < 0.65
+            ]
+            texto_bruto = (
+                " ".join(segmento.get("text", "") for segmento in segmentos_fala).strip()
+                if segmentos
+                else resultado.get("text", "").strip()
+            )
+            probabilidades_silencio = [
+                float(segmento["no_speech_prob"])
+                for segmento in segmentos
+                if segmento.get("no_speech_prob") is not None
+            ]
+            media_silencio = (
+                sum(probabilidades_silencio) / len(probabilidades_silencio)
+                if probabilidades_silencio
+                else 0.0
+            )
+            if (
+                not texto_bruto
+                or media_silencio >= 0.65
+                or pontuacao is not None and pontuacao < -0.85
             ):
-                print("⚠ Transcrição incerta; tentando reconhecer a fala novamente.")
-                try:
-                    alternativa = self.modelo.transcribe(
-                        audio,
-                        **opcoes,
-                        temperature=0.0,
-                        beam_size=3,
-                    )
-                    pontuacao_alternativa = self._pontuacao_transcricao(alternativa)
-                    if (
-                        not resultado.get("text", "").strip()
-                        or pontuacao_alternativa is not None
-                        and (pontuacao is None or pontuacao_alternativa > pontuacao)
-                    ):
-                        resultado = alternativa
-                except Exception as erro_retentativa:
-                    print(f"⚠ Nova tentativa de transcrição indisponível: {erro_retentativa}")
+                texto_bruto = ""
+                print("⚠ Transcrição incerta ou sem fala clara; ignorando o áudio.")
 
-            texto = corrigir_transcricao(resultado["text"].strip())
+            texto = corrigir_transcricao(texto_bruto)
 
         except Exception as erro:
 

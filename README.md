@@ -16,9 +16,9 @@ Em uma instalação nova, copie `config.example.py` para `config.py` e ajuste o 
 
 - Conversa em português por texto ou microfone.
 - Saudação falada ao iniciar com o estado atual de CPU, memória e armazenamento; o microfone só volta a escutar depois que ela termina.
-- Captura de fala adaptada ao ruído ambiente, com mais margem para pausas e pedidos longos.
+- Captura de fala adaptada ao ruído ambiente, que ignora picos isolados e encerra a gravação pouco depois de a fala terminar.
 - Detecta duas palmas com uma janela de leitura mais precisa, descarta o estalo para não o enviar como fala e aciona “Back In Black” no Spotify em segundo plano, sem fala do JARVIS; a janela do Spotify é iniciada oculta.
-- Nova tentativa automática do Whisper em transcrições incertas e correção contextual de erros comuns de fala.
+- Reconhecimento de voz mais rápido com Whisper base, descarte de trechos fracos ou sem fala clara e correção contextual de erros comuns.
 - Respostas com o Ollama e o modelo configurado em `config.py`.
 - Leitura com a voz neural Piper Cadu em português do Brasil, de timbre mais grave, com cadência mais medida e execução local; se o modelo não estiver disponível, tenta a Piper Faber e depois a voz masculina do Windows.
 - Comandos locais para abrir e fechar programas, pesquisar na web, consultar notícias recentes, calcular expressões e consultar recursos do computador.
@@ -29,7 +29,7 @@ Em uma instalação nova, copie `config.example.py` para `config.py` e ajuste o 
 - Um briefing falado com as manchetes e o estado do computador nesses mesmos pedidos.
 - O briefing usa manchetes públicas e telemetria local; não consulta banco, saldo ou webcam.
 - Pesquisa visual por pedidos como “mostre imagens de Saturno” e “mostre vídeos sobre robótica”; imagens abrem no Google Imagens e vídeos no YouTube. Também aceita pedidos combinados como “me fale sobre Marte e mostre imagens”.
-- Modo de programação com busca e leitura de código dentro da pasta do projeto JARVIS.
+- Modo de programação que pode buscar, ler e editar arquivos do próprio projeto quando você pedir claramente, sem repetir pedidos de confirmação; substituições só são aplicadas quando o trecho original é único.
 - Ações no computador e alterações no projeto são executadas sem caixa de confirmação quando fazem parte de um pedido claro.
 - Memórias pessoais guardadas localmente em `dados/memoria.json`; diga, por exemplo, “lembre que gosto de café” e depois pergunte “o que você lembra de mim”. O JARVIS registra fatos pessoais quando você pede, mantém até 60 descobertas recentes dos feeds no computador e guarda o resumo de cada atualização.
 - Respostas locais reconhecem variações comuns de acentuação e pontuação, e o comando “claro” pode concluir uma oferta anterior para consultar o sistema.
@@ -52,7 +52,7 @@ As ferramentas de programação leem e alteram arquivos de texto apenas dentro d
 
 ## Dependências
 
-Instale os pacotes listados em `requirements.txt`. A voz Piper usa os arquivos em `assets/voz/`; o modelo Cadu é distribuído sob licença MIT e os dados de voz do cartão do modelo estão sob CC0. Para respostas de IA, o Ollama precisa estar instalado e em execução, com o modelo selecionado em `config.py` disponível localmente. O microfone requer os pacotes de áudio e um dispositivo de entrada válido em `AUDIO_DEVICE`.
+Instale os pacotes listados em `requirements.txt`. A voz Piper usa os arquivos em `assets/voz/`; o modelo Cadu é distribuído sob licença MIT e os dados de voz do cartão do modelo estão sob CC0. Para respostas de IA, o Ollama precisa estar instalado e em execução, com o modelo selecionado em `config.py` disponível localmente. O microfone requer os pacotes de áudio e um dispositivo de entrada válido em `AUDIO_DEVICE`. O modo rápido usa Whisper base; configure `MODO_VOZ_RAPIDA = False` para usar o valor de `MODELO_WHISPER`.
 
 ## Publicar uma versão para o atualizador
 

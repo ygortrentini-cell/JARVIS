@@ -174,6 +174,50 @@ def gravar_arquivo(caminho, conteudo, confirmacao, motivo=""):
     return f"Alteração gravada em {arquivo.relative_to(RAIZ_PROJETO)}."
 
 
+def substituir_trecho(caminho, trecho_antigo, trecho_novo, confirmacao, motivo=""):
+    """Altera um trecho único de um arquivo de código dentro do projeto."""
+    arquivo, erro = _caminho_projeto(caminho)
+    if erro:
+        return erro
+    if not arquivo.is_file() or arquivo.suffix.casefold() not in EXTENSOES_TEXTO:
+        return "Só posso substituir trechos em arquivos de texto existentes do projeto."
+    if not isinstance(trecho_antigo, str) or not trecho_antigo:
+        return "O trecho original precisa ser informado exatamente como aparece no arquivo."
+    if not isinstance(trecho_novo, str) or len(trecho_novo) > 100_000:
+        return "O novo trecho precisa ser texto com até 100 mil caracteres."
+
+    try:
+        if arquivo.stat().st_size > 500_000:
+            return "O arquivo é grande demais para editar por substituição de trecho."
+        conteudo = arquivo.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as erro_leitura:
+        return f"Não consegui ler o arquivo para editar: {erro_leitura}"
+
+    ocorrencias = conteudo.count(trecho_antigo)
+    if ocorrencias != 1:
+        if ocorrencias == 0:
+            return "Não encontrei o trecho original exatamente como foi fornecido; nada foi alterado."
+        return f"O trecho aparece {ocorrencias} vezes; nada foi alterado para evitar mudanças ambíguas."
+
+    novo_conteudo = conteudo.replace(trecho_antigo, trecho_novo, 1)
+    if novo_conteudo == conteudo:
+        return "O arquivo já contém a alteração solicitada."
+
+    relativo = str(arquivo.relative_to(RAIZ_PROJETO))
+    if confirmacao is None or not confirmacao.pedir(
+        "Edição do projeto JARVIS",
+        str(motivo or "Alteração solicitada pelo usuário."),
+        f"Arquivo: {relativo}",
+    ):
+        return "Alteração cancelada; o arquivo não foi modificado."
+
+    try:
+        arquivo.write_text(novo_conteudo, encoding="utf-8", newline="")
+    except OSError as erro_escrita:
+        return f"Não consegui gravar a alteração: {erro_escrita}"
+    return f"Trecho atualizado em {relativo}."
+
+
 def executar_comando(comando, confirmacao, motivo=""):
     comando = str(comando or "").strip()
     if not comando:

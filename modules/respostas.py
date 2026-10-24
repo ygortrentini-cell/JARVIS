@@ -1,5 +1,4 @@
 import random
-import re
 from datetime import datetime
 from .util import normalizar_comando
 from config import NOME_USUARIO
@@ -97,6 +96,8 @@ RESPOSTAS = {
 def resposta_rapida(comando):
 
     comando = normalizar_comando(comando)
+    if comando.endswith(" jarvis"):
+        comando = comando[:-len(" jarvis")].strip()
 
     perguntas_data = {
         "que dia e hoje", "qual e a data de hoje", "qual a data de hoje",
@@ -116,7 +117,7 @@ def resposta_rapida(comando):
     for chave in RESPOSTAS:
 
         chave_normalizada = normalizar_comando(chave)
-        if re.search(rf"\b{re.escape(chave_normalizada)}\b", comando):
+        if comando == chave_normalizada:
 
             return random.choice(RESPOSTAS[chave])
 

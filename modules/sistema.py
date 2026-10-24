@@ -52,24 +52,27 @@ def executar_sistema(comando):
     # Aceita formas naturais comuns, inclusive variações que o Whisper costuma
     # produzir quando o usuário pede para mostrar ou verificar o sistema.
     verbos_consulta = {
-        "como esta", "como estao", "verificar", "verifique", "consultar",
-        "consulte", "status", "estado", "checar", "cheque", "mostrar",
-        "mostra", "mostre", "mostro", "exibir", "exiba", "ver", "veja",
-        "mostrar-me", "me mostre", "me mostra", "me diga", "diga",
+        "verificar", "verifique", "consultar", "consulte", "status", "estado",
+        "checar", "cheque", "mostrar", "mostra", "mostre", "mostro",
+        "exibir", "exiba", "ver", "veja", "diga",
     }
+    frases_consulta = {"como esta", "como estao", "me mostre", "me mostra", "me diga"}
 
     consulta_geral = (
         bool(palavras.intersection({"sistema", "sistemas"}))
-        and any(
-            normalizar_comando(verbo) in comando
-            for verbo in verbos_consulta
+        and (
+            bool(palavras.intersection(verbos_consulta))
+            or any(
+                comando == frase or comando.startswith(frase + " ")
+                for frase in frases_consulta
+            )
         )
     )
 
-    if psutil is None and any(
-        termo in comando
-        for termo in ("cpu", "processador", "ram", "memoria", "bateria", "disco", "sistema")
-    ):
+    termos_sistema = {
+        "cpu", "processador", "ram", "memoria", "bateria", "disco", "sistema", "sistemas"
+    }
+    if psutil is None and palavras.intersection(termos_sistema):
         return "O monitoramento do sistema não está disponível. Instale as dependências do projeto."
 
     if consulta_geral:
@@ -79,7 +82,7 @@ def executar_sistema(comando):
     # CPU
     # ===========================
 
-    if "cpu" in comando or "processador" in comando:
+    if palavras.intersection({"cpu", "processador"}):
 
         uso = psutil.cpu_percent(interval=0.2)
 
@@ -89,7 +92,7 @@ def executar_sistema(comando):
     # MEMÓRIA RAM
     # ===========================
 
-    if "ram" in comando or "memoria" in comando:
+    if palavras.intersection({"ram", "memoria"}):
 
         memoria = psutil.virtual_memory()
 
@@ -105,7 +108,7 @@ def executar_sistema(comando):
     # BATERIA
     # ===========================
 
-    if "bateria" in comando:
+    if "bateria" in palavras:
 
         bateria = psutil.sensors_battery()
 
@@ -121,7 +124,7 @@ def executar_sistema(comando):
     # DISCO
     # ===========================
 
-    if "disco" in comando:
+    if "disco" in palavras:
 
         disco = psutil.disk_usage("C:\\")
 
@@ -135,7 +138,7 @@ def executar_sistema(comando):
     # IP
     # ===========================
 
-    if "ip" in comando:
+    if "ip" in palavras:
 
         ip = socket.gethostbyname(socket.gethostname())
 

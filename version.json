@@ -1,5 +1,5 @@
 {
-  "version": "0.5.2",
-  "mudancas": "A detecção de duas palmas ficou mais rápida e descarta o som do gesto para não virar comando de voz. Back In Black continua tocando no Spotify oculto, sem fala nem aviso do JARVIS.",
-  "aprendizados": "A janela de escuta precisa continuar ativa entre a primeira e a segunda palma, inclusive quando o gesto acontece perto do fim de um ciclo de silêncio."
+  "version": "0.5.3",
+  "mudancas": "O reconhecimento de voz responde mais rápido e descarta áudio fraco ou sem fala clara. Consultas locais usam palavras inteiras, respostas rápidas não engolem pedidos longos e o JARVIS segue instruções claras para editar o próprio projeto sem afirmar alterações não feitas.",
+  "aprendizados": "Correspondências por trechos de palavras causavam consultas erradas, e transcrição lenta ou sem filtros podia transformar ruídos em comandos."
 }
