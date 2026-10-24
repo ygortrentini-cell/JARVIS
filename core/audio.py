@@ -100,15 +100,12 @@ class Audio:
         taxa = 16000
         duracao_bloco = 0.02
         quadros_bloco = int(taxa * duracao_bloco)
-        # O valor local pode ser alto para microfones de baixo volume; limite-o
-        # para que a fala baixa continue iniciando a gravação.
-        limiar_voz = min(LIMIAR_VOZ, 0.0025)
+        limiar_voz = LIMIAR_VOZ
         pausa_final = min(PAUSA_FINAL, 0.85)
         espera_inicial = 4.0
         blocos = []
         pre_audio = []
         falando = False
-        blocos_inicio_fala = 0
         silencio = 0.0
         ruido_ambiente = 0.0
         blocos_calibracao = 0
@@ -188,19 +185,19 @@ class Audio:
                     elif energia < limiar_voz:
                         ruido_ambiente = (ruido_ambiente * 0.95) + (energia * 0.05)
 
-                    limiar_inicio = max(limiar_voz, ruido_ambiente * 2.2)
+                    limiar_inicio = max(
+                        limiar_voz,
+                        min(ruido_ambiente * 1.8, limiar_voz * 1.25),
+                    )
                     if energia >= limiar_inicio:
-                        blocos_inicio_fala += 1
-                        # Um estalo ou clique isolado não deve iniciar uma
-                        # gravação; 60 ms de energia contínua confirmam fala.
-                        if blocos_inicio_fala >= 3:
-                            blocos.extend(pre_audio)
-                            falando = True
-                    else:
-                        blocos_inicio_fala = 0
+                        blocos.extend(pre_audio)
+                        falando = True
                 else:
                     blocos.append(bloco)
-                    limiar_fim = max(limiar_voz * 0.55, ruido_ambiente * 1.35)
+                    limiar_fim = max(
+                        limiar_voz * 0.55,
+                        min(ruido_ambiente * 1.25, limiar_voz * 0.9),
+                    )
                     if energia < limiar_fim:
                         silencio += duracao_bloco
                     else:
@@ -221,10 +218,6 @@ class Audio:
             return ""
 
         audio = np.concatenate(blocos).astype(np.float32, copy=False)
-        duracao_audio = len(audio) / taxa
-        if duracao_audio < 0.18:
-            print("⚠ Áudio curto demais para transcrever; ignorando este trecho.")
-            return ""
 
         tempo_gravacao = round(time.monotonic() - inicio_gravacao, 2)
         print(f"⏱ Tempo de gravação: {tempo_gravacao}s")
@@ -233,50 +226,50 @@ class Audio:
 
         try:
 
+            prompt = (
+                "Conversa em português do Brasil. O assistente se chama Jarvis. "
+                "Comandos e termos comuns: mostrar o sistema, consultar CPU, memória RAM, "
+                "bateria e disco; me fale das notícias; abrir e fechar programas; "
+                "abra o Brave e pesquise sobre algo; computador, Windows, Brave, Chrome, "
+                "navegador, pesquisar, arquivos, código e sistema."
+            )
             opcoes = {
                 "language": IDIOMA,
                 "fp16": False,
                 "condition_on_previous_text": False,
-                "no_speech_threshold": 0.6,
-                "logprob_threshold": -1.0,
+                "initial_prompt": prompt,
             }
             resultado = self.modelo.transcribe(
                 audio,
                 **opcoes,
-                temperature=0.0,
+                temperature=(0.0, 0.2, 0.4),
             )
 
             pontuacao = self._pontuacao_transcricao(resultado)
-            segmentos = resultado.get("segments") or []
-            segmentos_fala = [
-                segmento
-                for segmento in segmentos
-                if segmento.get("no_speech_prob") is None
-                or float(segmento["no_speech_prob"]) < 0.85
-            ]
-            texto_bruto = (
-                " ".join(segmento.get("text", "") for segmento in segmentos_fala).strip()
-                if segmentos
-                else resultado.get("text", "").strip()
-            )
-            probabilidades_silencio = [
-                float(segmento["no_speech_prob"])
-                for segmento in segmentos
-                if segmento.get("no_speech_prob") is not None
-            ]
-            media_silencio = (
-                sum(probabilidades_silencio) / len(probabilidades_silencio)
-                if probabilidades_silencio
-                else 0.0
-            )
-            if (
-                not texto_bruto
-                or media_silencio >= 0.85
-                or pontuacao is not None and pontuacao < -1.05
-                or self._transcricao_repetitiva(texto_bruto)
-            ):
+            texto_bruto = resultado.get("text", "").strip()
+            if not texto_bruto or pontuacao is not None and pontuacao < -0.75:
+                print("⚠ Transcrição incerta; tentando reconhecer a fala novamente.")
+                try:
+                    alternativa = self.modelo.transcribe(
+                        audio,
+                        **opcoes,
+                        temperature=0.0,
+                        beam_size=3,
+                    )
+                    pontuacao_alternativa = self._pontuacao_transcricao(alternativa)
+                    texto_alternativo = alternativa.get("text", "").strip()
+                    if (
+                        not texto_bruto
+                        or pontuacao_alternativa is not None
+                        and (pontuacao is None or pontuacao_alternativa > pontuacao)
+                    ):
+                        texto_bruto = texto_alternativo
+                except Exception as erro_retentativa:
+                    print(f"⚠ Nova tentativa de transcrição indisponível: {erro_retentativa}")
+
+            if self._transcricao_repetitiva(texto_bruto):
                 texto_bruto = ""
-                print("⚠ Transcrição incerta, sem fala ou repetitiva; ignorando o áudio.")
+                print("⚠ Transcrição repetitiva; ignorando o possível ruído.")
 
             texto = corrigir_transcricao(texto_bruto)
 

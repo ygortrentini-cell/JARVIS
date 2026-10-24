@@ -16,9 +16,9 @@ Em uma instalação nova, copie `config.example.py` para `config.py` e ajuste o 
 
 - Conversa em português por texto ou microfone.
 - Saudação falada ao iniciar com o estado atual de CPU, memória e armazenamento; o microfone só volta a escutar depois que ela termina.
-- Captura de fala adaptada ao ruído ambiente, que ignora picos isolados e encerra a gravação pouco depois de a fala terminar.
+- Captura de fala adaptada ao ruído ambiente, com início imediato quando a voz é detectada e uma nova tentativa quando o Whisper fica incerto.
 - Detecta duas palmas com uma janela de leitura mais precisa, descarta o estalo para não o enviar como fala e aciona “Back In Black” no Spotify em segundo plano, sem fala do JARVIS; a janela do Spotify é iniciada oculta.
-- Reconhecimento de voz em português com Whisper small por padrão, início ajustado para microfones baixos e filtro para trechos sem fala clara; o Whisper base pode ser selecionado para priorizar velocidade.
+- Reconhecimento de voz em português com Whisper small por padrão; o Whisper base pode ser selecionado para priorizar velocidade.
 - Respostas com o Ollama e o modelo configurado em `config.py`.
 - Leitura com a voz neural Piper Cadu em português do Brasil, de timbre mais grave, com cadência mais medida e execução local; se o modelo não estiver disponível, tenta a Piper Faber e depois a voz masculina do Windows.
 - Comandos locais para abrir e fechar programas, pesquisar na web, consultar notícias recentes, calcular expressões e consultar recursos do computador.

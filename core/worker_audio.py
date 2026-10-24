@@ -49,8 +49,8 @@ class WorkerAudio(QThread):
                         self.comando.emit(texto)
                     self.habilitado = False
 
-                # Pequena pausa para evitar loop excessivamente rápido
-                time.sleep(0.1)
+                # Sem intervalo cego após uma escuta vazia: reabre o microfone
+                # imediatamente para não perder o começo da próxima fala.
 
             except Exception as e:
 

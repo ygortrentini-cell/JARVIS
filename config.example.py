@@ -10,7 +10,7 @@ MODELO_WHISPER = "small"
 # Usa o Whisper base para responder mais rápido; small costuma reconhecer melhor PT-BR.
 MODO_VOZ_RAPIDA = False
 TEMPO_GRAVACAO = 25
-LIMIAR_VOZ = 0.0025
+LIMIAR_VOZ = 0.0035
 PAUSA_FINAL = 0.85
 # Duas palmas: reduza o pico se o microfone tiver dificuldade para detectar o gesto;
 # aumente-o se ruídos do ambiente acionarem o gesto sem querer.
