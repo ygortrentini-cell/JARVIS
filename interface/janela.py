@@ -1,15 +1,10 @@
-from __future__ import annotations
+"""Interface HUD do J.A.R.V.I.S."""
 
 from datetime import datetime
-from html import escape
-import math
+import os
+from pathlib import Path
 
-try:
-    import psutil
-except ImportError:
-    psutil = None
-from PySide6.QtCore import Qt, QTimer, Signal, Slot, QRectF, QLineF
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen, QPixmap, QRadialGradient
+from PySide6.QtCore import Qt, Signal, Slot, QTimer
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -18,857 +13,691 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QProgressBar,
     QPushButton,
-    QStyle,
+    QScrollArea,
     QSizePolicy,
-    QSystemTrayIcon,
-    QTextBrowser,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
+try:
+    import psutil
+except ImportError:
+    psutil = None
 
-FUNDO = "#071019"
-PAINEL = "#0b1722"
-BORDA = "#183447"
-CIANO = "#53e6f2"
-TEXTO = "#dcebf2"
-SUAVE = "#7892a3"
-
-
-class NucleoHolografico(QWidget):
-    """Núcleo animado que muda de cor conforme o estado do assistente."""
-
-    CORES = {
-        "pronto": QColor("#48d9eb"),
-        "ouvindo": QColor("#66f0cd"),
-        "pensando": QColor("#ffbd62"),
-        "falando": QColor("#64bcff"),
-        "erro": QColor("#ff657a"),
-        "pausado": QColor("#60798a"),
-    }
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setMinimumSize(96, 96)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self.estado = "pronto"
-        self.fase = 0
-        self.animacao = QTimer(self)
-        self.animacao.timeout.connect(self._animar)
-        self.animacao.start(40)
-
-    def definir_estado(self, estado: str):
-        if estado in self.CORES:
-            self.estado = estado
-            self.update()
-
-    def _animar(self):
-        self.fase = (self.fase + 1) % 360
-        self.update()
-
-    def paintEvent(self, _event):
-        lado = min(self.width(), self.height())
-        centro_x = self.width() / 2
-        centro_y = self.height() / 2
-        raio = lado * 0.39
-        cor = self.CORES[self.estado]
-        pulso = 1 + 0.018 * (1 + math.sin(self.fase * 0.045))
-
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.translate(centro_x, centro_y)
-
-        halo = QRadialGradient(0, 0, raio * 1.55)
-        halo.setColorAt(0, QColor(cor.red(), cor.green(), cor.blue(), 37))
-        halo.setColorAt(0.58, QColor(cor.red(), cor.green(), cor.blue(), 12))
-        halo.setColorAt(1, QColor(cor.red(), cor.green(), cor.blue(), 0))
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(halo)
-        painter.drawEllipse(QRectF(-raio * 1.55, -raio * 1.55, raio * 3.1, raio * 3.1))
-
-        painter.rotate(self.fase * 0.38)
-        for index, span in enumerate((58, 42, 32, 24, 18, 12)):
-            painter.save()
-            painter.rotate(index * 60)
-            alpha = 120 + (index % 3) * 38
-            pen = QPen(QColor(cor.red(), cor.green(), cor.blue(), alpha), 2.1)
-            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-            painter.setPen(pen)
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawArc(
-                QRectF(-raio, -raio, raio * 2, raio * 2),
-                18 * 16,
-                span * 16,
-            )
-            painter.restore()
-
-        painter.rotate(-self.fase * 0.76)
-        painter.setPen(QPen(QColor(cor.red(), cor.green(), cor.blue(), 66), 1))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawEllipse(QRectF(-raio * 0.76, -raio * 0.76, raio * 1.52, raio * 1.52))
-
-        nucleo_raio = raio * 0.53 * pulso
-        brilho = QRadialGradient(-nucleo_raio * 0.2, -nucleo_raio * 0.26, nucleo_raio * 1.45)
-        brilho.setColorAt(0, QColor("#e9ffff"))
-        brilho.setColorAt(0.13, QColor(cor.red(), cor.green(), cor.blue(), 245))
-        brilho.setColorAt(0.55, QColor(cor.red(), cor.green(), cor.blue(), 82))
-        brilho.setColorAt(1, QColor(cor.red(), cor.green(), cor.blue(), 0))
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(brilho)
-        painter.drawEllipse(QRectF(-nucleo_raio * 1.45, -nucleo_raio * 1.45,
-                                   nucleo_raio * 2.9, nucleo_raio * 2.9))
-
-        painter.setBrush(QColor(7, 19, 29, 230))
-        painter.setPen(QPen(QColor(cor.red(), cor.green(), cor.blue(), 200), 1.3))
-        painter.drawEllipse(QRectF(-nucleo_raio * 0.72, -nucleo_raio * 0.72,
-                                   nucleo_raio * 1.44, nucleo_raio * 1.44))
-
-        painter.setPen(QPen(QColor(cor.red(), cor.green(), cor.blue(), 160), 1))
-        for angle in range(0, 360, 30):
-            painter.save()
-            painter.rotate(angle)
-            painter.drawLine(QLineF(0, -raio * 0.82, 0, -raio * 0.91))
-            painter.restore()
+from interface.visual import FundoHUD, NucleoEnergetico
 
 
-class FundoHolografico(QWidget):
-    """Fundo azul em grade, inspirado no painel exibido na referência."""
+class EntradaDiscreta(QLineEdit):
+    cancelar = Signal()
 
-    def paintEvent(self, _event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        gradiente = QLinearGradient(0, 0, self.width(), self.height())
-        gradiente.setColorAt(0, QColor("#071629"))
-        gradiente.setColorAt(0.52, QColor("#092b57"))
-        gradiente.setColorAt(1, QColor("#061321"))
-        painter.fillRect(self.rect(), gradiente)
-
-        halo = QRadialGradient(self.width() * 0.5, self.height() * 0.5, self.width() * 0.68)
-        halo.setColorAt(0, QColor(19, 105, 205, 48))
-        halo.setColorAt(0.65, QColor(8, 48, 104, 20))
-        halo.setColorAt(1, QColor(4, 18, 40, 0))
-        painter.fillRect(self.rect(), halo)
-
-        painter.setPen(QPen(QColor(66, 169, 255, 28), 1))
-        passo = 34
-        for x in range(0, self.width(), passo):
-            painter.drawLine(x, 0, x, self.height())
-        for y in range(0, self.height(), passo):
-            painter.drawLine(0, y, self.width(), y)
-
-        # Perspectiva discreta na base para a grade parecer uma superfície HUD.
-        horizonte = int(self.height() * 0.70)
-        painter.setPen(QPen(QColor(82, 187, 255, 34), 1))
-        ponto_fuga = self.width() // 2
-        for x in range(-self.width(), self.width() * 2, 110):
-            painter.drawLine(ponto_fuga, horizonte, x, self.height())
-        for indice in range(1, 8):
-            proporcao = (indice / 7) ** 2
-            y = horizonte + int((self.height() - horizonte) * proporcao)
-            painter.drawLine(0, y, self.width(), y)
+    def keyPressEvent(self, evento):
+        if evento.key() == Qt.Key.Key_Escape:
+            self.cancelar.emit()
+            evento.accept()
+            return
+        super().keyPressEvent(evento)
 
 
 class JanelaJarvis(QMainWindow):
+    """HUD em tela cheia com núcleo, conversa, notícias e telemetria local."""
+
     enviar_comando = Signal(str)
     alternar_microfone = Signal(bool)
     imagem_manchete_carregada = Signal(str, bytes)
 
+    DIAS = ("segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado", "domingo")
+    MESES = ("janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro")
+
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("J.A.R.V.I.S. | Interface de Operações")
-        self.setMinimumSize(1120, 700)
-        self.resize(1600, 950)
-        self.setStyleSheet(
-            f"QMainWindow {{ background: {FUNDO}; color: {TEXTO}; }}"
-            "QLabel { background: transparent; }"
-        )
+        self.setWindowTitle("J.A.R.V.I.S.")
+        self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
+        self.setMinimumSize(960, 640)
+
         self._estado = "pronto"
+        self._texto_estado = "ESCUTANDO"
         self._microfone_ativo = True
-        self._url_imagem_atual = ""
-        self._imagem_manchete = QPixmap()
+        self._modulos_online = [True, True, True, True]
+        self._modulos_detalhes = ["OLLAMA", "WHISPER", "ATIVA", "LOCAL"]
+        self._mensagens = []
+        self._manchetes = None
+        self._descobertas = None
+        self._manchetes_indisponiveis = False
+        self._descobertas_indisponiveis = False
+        self._descobertas_novas = set()
+        self._status_atualizacao = {}
+        self._modulos_widgets = []
         self.icone_bandeja = None
+
         self._construir_interface()
-        self.imagem_manchete_carregada.connect(self._mostrar_imagem_manchete)
-        if QSystemTrayIcon.isSystemTrayAvailable():
-            self.icone_bandeja = QSystemTrayIcon(self)
-            self.icone_bandeja.setIcon(
-                self.style().standardIcon(QStyle.StandardPixmap.SP_ComputerIcon)
-            )
-            self.icone_bandeja.setToolTip("J.A.R.V.I.S. · Assistente online")
-            self.icone_bandeja.show()
-        self._configurar_relogio()
-        self._atualizar_metricas()
+        self._timer_relogio = QTimer(self)
+        self._timer_relogio.timeout.connect(self._atualizar_relogio)
+        self._timer_relogio.start(1000)
+        self._timer_telemetria = QTimer(self)
+        self._timer_telemetria.timeout.connect(self._atualizar_telemetria)
+        self._timer_telemetria.start(2500)
+        self._atualizar_relogio()
+        self._atualizar_telemetria()
 
     def _construir_interface(self):
-        raiz = FundoHolografico()
-        raiz.setObjectName("raiz")
-        layout_raiz = QVBoxLayout(raiz)
-        layout_raiz.setContentsMargins(24, 18, 24, 14)
-        layout_raiz.setSpacing(12)
+        fundo = FundoHUD()
+        self.setCentralWidget(fundo)
+        fundo_layout = QVBoxLayout(fundo)
+        fundo_layout.setContentsMargins(38, 14, 38, 14)
+        fundo_layout.setSpacing(8)
 
-        layout_raiz.addWidget(self._criar_cabecalho())
+        self.setStyleSheet("""
+            QWidget { color: #dcecf4; font-family: 'Segoe UI'; }
+            QFrame#painelHUD {
+                background-color: rgba(3, 13, 24, 222);
+                border: 1px solid rgba(49, 150, 186, 90);
+                border-radius: 14px;
+            }
+            QFrame#cartaoNoticia {
+                background-color: rgba(8, 25, 39, 220);
+                border: 1px solid rgba(44, 120, 150, 72);
+                border-radius: 10px;
+            }
+            QFrame#cartaoDestaque {
+                background-color: rgba(7, 29, 44, 238);
+                border: 1px solid rgba(57, 190, 218, 110);
+                border-radius: 12px;
+            }
+            QLabel#marca { color: #f3fbff; font-size: 19px; font-weight: 600; letter-spacing: 5px; }
+            QLabel#subMarca { color: #6c9db3; font-size: 9px; letter-spacing: 2px; }
+            QLabel#secao { color: #63d7ef; font-size: 10px; font-weight: 600; letter-spacing: 2px; }
+            QLabel#metadado { color: #70a4b8; font-size: 9px; letter-spacing: 1px; }
+            QLabel#tituloNoticia { color: #e9f5fa; font-size: 15px; font-weight: 600; }
+            QLabel#tituloSecundario { color: #d8e8ef; font-size: 12px; font-weight: 500; }
+            QLabel#textoSuave { color: #98b2bf; font-size: 10px; }
+            QScrollArea { background: transparent; border: none; }
+            QScrollArea QWidget { background: transparent; }
+            QScrollBar:vertical { background: transparent; width: 6px; margin: 2px; }
+            QScrollBar::handle:vertical { background: rgba(79, 172, 201, 130); border-radius: 3px; min-height: 24px; }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+            QLineEdit {
+                color: #effaff; background: transparent;
+                border: none; border-bottom: 1px solid rgba(63, 154, 185, 100);
+                border-radius: 0; padding: 9px 4px; font-size: 11px;
+                selection-background-color: #176483;
+            }
+            QLineEdit:focus { border-bottom: 1px solid #54cee7; }
+            QPushButton {
+                color: #bceaf4; background: rgba(11, 42, 58, 220);
+                border: 1px solid rgba(69, 177, 204, 130); border-radius: 9px;
+                padding: 9px 12px; font-size: 10px; font-weight: 600; letter-spacing: 1px;
+            }
+            QPushButton:hover { background: rgba(16, 67, 86, 235); border-color: #5ad9ee; }
+            QPushButton#botaoMicrofone { color: #ffd77a; border-color: rgba(255, 176, 56, 155); }
+            QPushButton#botaoEnviar { color: #56d6e8; background: transparent; border: none; padding: 6px 2px; }
+            QPushButton#botaoEnviar:hover { color: #a4f5ff; background: transparent; }
+            QProgressBar { background: rgba(34, 66, 82, 160); border: none; border-radius: 2px; height: 4px; }
+            QProgressBar::chunk { background: #55d5e8; border-radius: 2px; }
+            QToolButton { color: #9abac7; background: transparent; border: none; font-size: 17px; padding: 3px 8px; }
+            QToolButton:hover { color: #ffffff; background: rgba(88, 175, 205, 50); border-radius: 5px; }
+        """)
 
-        corpo = QVBoxLayout()
-        corpo.setSpacing(11)
-        corpo.addWidget(self._criar_centro(), 6)
-        corpo.addWidget(self._criar_coluna_sistema(), 2)
-        corpo.addWidget(self._criar_conversa(), 1)
-        layout_raiz.addLayout(corpo, 1)
-        layout_raiz.addWidget(self._criar_rodape())
-        self.setCentralWidget(raiz)
+        fundo_layout.addWidget(self._criar_topo())
+        principal = QHBoxLayout()
+        principal.setContentsMargins(0, 0, 0, 0)
+        principal.setSpacing(0)
+        principal.addWidget(self._criar_painel_noticias(), 22)
+        principal.addStretch(16)
+        principal.addWidget(self._criar_nucleo(), 24)
+        principal.addStretch(10)
+        principal.addWidget(self._criar_painel_conversa(), 26)
+        principal.addStretch(2)
+        fundo_layout.addLayout(principal, 1)
+        fundo_layout.addWidget(self._criar_rodape())
+        self._renderizar_feed()
 
-    def _criar_cabecalho(self):
-        cabecalho = QFrame()
-        cabecalho.setStyleSheet("background: transparent; border: none;")
-        layout = QHBoxLayout(cabecalho)
-        layout.setContentsMargins(0, 0, 0, 7)
-
-        marca = QLabel("J")
-        marca.setFixedSize(43, 43)
-        marca.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        marca.setStyleSheet(
-            f"color: {CIANO}; border: 1px solid #347588; border-radius: 21px;"
-            "font-size: 23px; font-weight: 600; background: #0a202b;"
-        )
-        bloco_marca = QVBoxLayout()
-        titulo = QLabel("J.A.R.V.I.S.")
-        titulo.setStyleSheet("font-size: 18px; letter-spacing: 3px; font-weight: 700;")
-        subtitulo = QLabel("JUST A RATHER VERY INTELLIGENT SYSTEM")
-        subtitulo.setStyleSheet(f"font-size: 8px; letter-spacing: 1.6px; color: {SUAVE};")
-        bloco_marca.addWidget(titulo)
-        bloco_marca.addWidget(subtitulo)
-        bloco_marca.setSpacing(3)
-
-        identidade = QHBoxLayout()
-        identidade.addWidget(marca)
-        identidade.addSpacing(12)
-        identidade.addLayout(bloco_marca)
-        layout.addLayout(identidade)
-        layout.addStretch(1)
-
-        self.relogio = QLabel("--:--:--")
-        self.relogio.setStyleSheet(f"color: {TEXTO}; font-size: 17px; font-weight: 600;")
-        self.relogio.setAlignment(Qt.AlignmentFlag.AlignRight)
-        self.data = QLabel("INICIALIZANDO")
-        self.data.setStyleSheet(f"color: {SUAVE}; font-size: 9px; letter-spacing: 1.5px;")
-        self.data.setAlignment(Qt.AlignmentFlag.AlignRight)
-        horario = QVBoxLayout()
-        horario.setSpacing(2)
-        horario.addWidget(self.relogio)
-        horario.addWidget(self.data)
-        layout.addLayout(horario)
-
-        ponto = QLabel("  SISTEMA ATIVO")
-        ponto.setStyleSheet(
-            "color: #7cf0c6; font-size: 9px; letter-spacing: 1.2px;"
-            "border: 1px solid #235344; border-radius: 10px; padding: 8px 11px;"
-            "background: #0b211c;"
-        )
-        layout.addSpacing(24)
-        layout.addWidget(ponto)
-        return cabecalho
-
-    def _painel(self, titulo: str, detalhe: str = ""):
-        painel = QFrame()
-        painel.setObjectName("painel")
-        painel.setStyleSheet(
-            "#painel { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,"
-            " stop:0 #0b2d58, stop:0.55 #082346, stop:1 #071b35);"
-            f" border: 1px solid {BORDA}; border-radius: 13px; }}"
-        )
-        layout = QVBoxLayout(painel)
-        layout.setContentsMargins(17, 15, 17, 16)
-        layout.setSpacing(12)
-        cabecalho = QHBoxLayout()
-        rotulo = QLabel(titulo.upper())
-        rotulo.setStyleSheet(f"color: {TEXTO}; font-size: 10px; font-weight: 700; letter-spacing: 1.5px;")
-        cabecalho.addWidget(rotulo)
-        cabecalho.addStretch(1)
-        if detalhe:
-            dica = QLabel(detalhe)
-            dica.setStyleSheet(f"color: {SUAVE}; font-size: 9px;")
-            cabecalho.addWidget(dica)
-            if titulo.lower() == "módulos":
-                self.modulos_online_label = dica
-        layout.addLayout(cabecalho)
-        return painel, layout
-
-    def _criar_coluna_sistema(self):
-        faixa = QWidget()
-        layout = QHBoxLayout(faixa)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(11)
-
-        painel, conteudo = self._painel("Telemetria", "AO VIVO")
-        conteudo.setSpacing(7)
-        self.cpu_valor, self.cpu_barra = self._linha_metrica(conteudo, "PROCESSADOR")
-        self.ram_valor, self.ram_barra = self._linha_metrica(conteudo, "MEMÓRIA RAM")
-        self.disco_valor, self.disco_barra = self._linha_metrica(conteudo, "ARMAZENAMENTO")
-        painel_telemetria = painel
-        layout.addWidget(painel, 1)
-
-        painel, conteudo = self._painel("Últimas notícias", "AO VIVO")
-        conteudo.setSpacing(8)
-        self.status_outras_noticias = QLabel("Carregando manchetes...")
-        self.status_outras_noticias.setStyleSheet(f"color: {SUAVE}; font-size: 8px;")
-        conteudo.addWidget(self.status_outras_noticias)
-        self.manchetes_secundarias = []
-        for _ in range(2):
-            manchete = QLabel("Aguardando o feed de notícias.")
-            manchete.setTextFormat(Qt.TextFormat.PlainText)
-            manchete.setWordWrap(True)
-            manchete.setStyleSheet(
-                "color: #e1f0fc; background: #0a2a4e; border: 1px solid #1b527d;"
-                " border-radius: 7px; padding: 8px 9px; font-size: 9px; font-weight: 600;"
-            )
-            conteudo.addWidget(manchete, 1)
-            self.manchetes_secundarias.append(manchete)
-        layout.addWidget(painel, 1)
-
-        painel, conteudo = self._painel("Descobertas", "CIÊNCIA & TECNOLOGIA")
-        conteudo.setSpacing(8)
-        self.status_descobertas = QLabel("Buscando novas publicações...")
-        self.status_descobertas.setWordWrap(True)
-        self.status_descobertas.setStyleSheet(f"color: {SUAVE}; font-size: 8px;")
-        conteudo.addWidget(self.status_descobertas)
-        self.descobertas_labels = []
-        for _ in range(3):
-            descoberta = QLabel("Aguardando os feeds de pesquisa.")
-            descoberta.setTextFormat(Qt.TextFormat.PlainText)
-            descoberta.setWordWrap(True)
-            descoberta.setStyleSheet(
-                "color: #e1f0fc; background: #0a2a4e; border: 1px solid #1b527d;"
-                " border-radius: 7px; padding: 8px 9px; font-size: 9px; font-weight: 600;"
-            )
-            conteudo.addWidget(descoberta, 1)
-            self.descobertas_labels.append(descoberta)
-        layout.addWidget(painel, 1)
-
-        self.modulos = []
-        self._modulos_online = [True, True, True, True]
-        for nome, valor in (("NÚCLEO DE IA", "OLLAMA"), ("RECONHECIMENTO", "WHISPER"),
-                            ("SÍNTESE DE VOZ", "ATIVO"), ("MEMÓRIA", "LOCAL")):
-            estado_lbl = QLabel("●  " + valor)
-            estado_lbl.setToolTip(nome)
-            estado_lbl.setStyleSheet("color: #7ce4c1; font-size: 8px; letter-spacing: .5px;")
-            self.modulos.append(estado_lbl)
-        self.modulos_online_label = QLabel("4 / 4 MÓDULOS ATIVOS")
-        self.modulos_online_label.setStyleSheet(f"color: {SUAVE}; font-size: 8px; letter-spacing: .5px;")
-        painel_telemetria.layout().addWidget(self.modulos_online_label)
-        linha_modulos = QHBoxLayout()
-        for estado_lbl in self.modulos:
-            linha_modulos.addWidget(estado_lbl)
-        painel_telemetria.layout().addLayout(linha_modulos)
-        return faixa
-
-    def _linha_metrica(self, layout, nome):
+    def _criar_topo(self):
+        wrapper = QWidget()
         linha = QHBoxLayout()
-        label = QLabel(nome)
-        label.setStyleSheet(f"color: {SUAVE}; font-size: 8px; letter-spacing: 1px;")
-        valor = QLabel("--%")
-        valor.setStyleSheet(f"color: {CIANO}; font-size: 10px; font-weight: 700;")
-        linha.addWidget(label)
+        linha.setContentsMargins(0, 0, 0, 8)
+        linha.setSpacing(12)
+
+        selo = QLabel("J")
+        selo.setFixedSize(42, 42)
+        selo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        selo.setStyleSheet("border:1px solid #55bcd7; border-radius:21px; color:#9beafa; font-size:17px;")
+        marca = QVBoxLayout()
+        nome = QLabel("J.A.R.V.I.S.")
+        nome.setObjectName("marca")
+        descricao = QLabel("SISTEMA DE ASSISTÊNCIA PESSOAL")
+        descricao.setObjectName("subMarca")
+        marca.addWidget(nome)
+        marca.addWidget(descricao)
+        linha.addWidget(selo)
+        linha.addLayout(marca)
         linha.addStretch(1)
-        linha.addWidget(valor)
-        layout.addLayout(linha)
+
+        online = QLabel("●  ONLINE")
+        online.setStyleSheet("color:#72e5bd; font-size:10px; font-weight:600; letter-spacing:2px;")
+        linha.addWidget(online)
+        separador = QFrame()
+        separador.setFrameShape(QFrame.Shape.VLine)
+        separador.setStyleSheet("color:rgba(95,171,196,90);")
+        separador.setFixedHeight(34)
+        linha.addWidget(separador)
+
+        tempo_box = QVBoxLayout()
+        self.rotulo_hora = QLabel("--:--:--")
+        self.rotulo_hora.setAlignment(Qt.AlignmentFlag.AlignRight)
+        self.rotulo_hora.setStyleSheet("color:#e6f5fa; font-size:18px; font-weight:300;")
+        self.rotulo_data = QLabel("CARREGANDO DATA")
+        self.rotulo_data.setAlignment(Qt.AlignmentFlag.AlignRight)
+        self.rotulo_data.setObjectName("metadado")
+        tempo_box.addWidget(self.rotulo_hora)
+        tempo_box.addWidget(self.rotulo_data)
+        linha.addLayout(tempo_box)
+
+        linha_baixa = QVBoxLayout(wrapper)
+        linha_baixa.addLayout(linha)
+        divisoria = QFrame()
+        divisoria.setFixedHeight(1)
+        divisoria.setStyleSheet("background:rgba(75,154,184,100); border:none;")
+        linha_baixa.addWidget(divisoria)
+        return wrapper
+
+    def _criar_painel_noticias(self):
+        painel = QWidget()
+        layout = QVBoxLayout(painel)
+        layout.setContentsMargins(0, 10, 0, 12)
+        layout.setSpacing(9)
+
+        cabecalho = QHBoxLayout()
+        titulo = QLabel("INFORMAÇÕES EM TEMPO REAL")
+        titulo.setObjectName("secao")
+        cabecalho.addWidget(titulo)
+        cabecalho.addStretch(1)
+        self.rotulo_feed_status = QLabel("CONECTANDO")
+        self.rotulo_feed_status.setObjectName("metadado")
+        self.rotulo_feed_status.hide()
+        layout.addLayout(cabecalho)
+
+        self.rotulo_feed_hora = QLabel("AGÊNCIA BRASIL  /  INTERNACIONAL")
+        self.rotulo_feed_hora.setObjectName("metadado")
+        layout.addWidget(self.rotulo_feed_hora)
+        self.rotulo_feed_atualizacao = QLabel("ATUALIZADO  ·  AGUARDANDO FONTES")
+        self.rotulo_feed_atualizacao.setObjectName("metadado")
+        layout.addWidget(self.rotulo_feed_atualizacao)
+
+        self.feed_scroll = QScrollArea()
+        self.feed_scroll.setWidgetResizable(True)
+        self.feed_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.feed_conteudo = QWidget()
+        self.feed_layout = QVBoxLayout(self.feed_conteudo)
+        self.feed_layout.setContentsMargins(0, 2, 8, 2)
+        self.feed_layout.setSpacing(9)
+        self.feed_scroll.setWidget(self.feed_conteudo)
+        layout.addWidget(self.feed_scroll, 1)
+        return painel
+
+    def _criar_nucleo(self):
+        centro = QWidget()
+        centro.setMinimumWidth(300)
+        layout = QVBoxLayout(centro)
+        layout.setContentsMargins(0, 120, 0, 90)
+        layout.setSpacing(8)
+
+        titulo = QLabel("NÚCLEO DE INTELIGÊNCIA")
+        titulo.setObjectName("secao")
+        titulo.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        subtitulo = QLabel("SISTEMA CONECTADO  ·  PORTUGUÊS")
+        subtitulo.setObjectName("metadado")
+        subtitulo.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        layout.addWidget(titulo)
+        layout.addWidget(subtitulo)
+
+        moldura = QFrame()
+        moldura.setStyleSheet("background:transparent; border:none;")
+        moldura_layout = QVBoxLayout(moldura)
+        moldura_layout.setContentsMargins(1, 1, 1, 1)
+        self.nucleo = NucleoEnergetico()
+        self.nucleo.setMinimumSize(260, 260)
+        self.nucleo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.nucleo.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.nucleo.alternar_microfone.connect(self._alternar_microfone)
+        self.nucleo.solicitar_texto.connect(self._mostrar_entrada_texto)
+        moldura_layout.addWidget(self.nucleo)
+        layout.addWidget(moldura, 1)
+
+        self.rotulo_estado = QLabel("ESCUTANDO")
+        self.rotulo_estado.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        self.rotulo_estado.setStyleSheet("color:#55e7ce; font-size:13px; font-weight:600; letter-spacing:3px;")
+        self.rotulo_microfone = QLabel("●  MICROFONE ATIVO")
+        self.rotulo_microfone.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        self.rotulo_microfone.setObjectName("metadado")
+        layout.addWidget(self.rotulo_estado)
+        layout.addWidget(self.rotulo_microfone)
+
+        acoes = QHBoxLayout()
+        acoes.setSpacing(26)
+        self.botao_microfone = QPushButton("PAUSAR MICROFONE")
+        self.botao_microfone.setObjectName("botaoMicrofone")
+        self.botao_microfone.clicked.connect(self._alternar_microfone)
+        self.botao_microfone.hide()
+        botao_texto = QLabel("SISTEMA")
+        botao_texto.setObjectName("metadado")
+        botao_noticias = QLabel("NOTÍCIAS")
+        botao_noticias.setObjectName("metadado")
+        botao_pesquisar = QLabel("PESQUISAR")
+        botao_pesquisar.setObjectName("metadado")
+        acoes.addStretch(1)
+        acoes.addWidget(botao_texto)
+        acoes.addWidget(botao_noticias)
+        acoes.addWidget(botao_pesquisar)
+        acoes.addStretch(1)
+        layout.addLayout(acoes)
+        return centro
+
+    def _criar_painel_conversa(self):
+        painel = QWidget()
+        layout = QVBoxLayout(painel)
+        layout.setContentsMargins(0, 10, 0, 12)
+        layout.setSpacing(10)
+
+        cabecalho = QHBoxLayout()
+        titulo = QLabel("CONVERSA")
+        titulo.setObjectName("secao")
+        cabecalho.addWidget(titulo)
+        cabecalho.addStretch(1)
+        modo = QLabel("VOZ / TEXTO")
+        modo.setObjectName("metadado")
+        cabecalho.addWidget(modo)
+        layout.addLayout(cabecalho)
+
+        self.conversa_scroll = QScrollArea()
+        self.conversa_scroll.setWidgetResizable(True)
+        self.conversa_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.conversa_conteudo = QWidget()
+        self.conversa_layout = QVBoxLayout(self.conversa_conteudo)
+        self.conversa_layout.setContentsMargins(2, 4, 4, 4)
+        self.conversa_layout.setSpacing(10)
+        self.rotulo_conversa_vazia = QLabel("Aguardando sua primeira mensagem.")
+        self.rotulo_conversa_vazia.setObjectName("textoSuave")
+        self.rotulo_conversa_vazia.setWordWrap(True)
+        self.conversa_layout.addWidget(self.rotulo_conversa_vazia)
+        self.conversa_layout.addStretch(1)
+        self.conversa_scroll.setWidget(self.conversa_conteudo)
+        layout.addWidget(self.conversa_scroll, 1)
+
+        entrada = QHBoxLayout()
+        entrada.setSpacing(8)
+        self.campo_mensagem = EntradaDiscreta()
+        self.campo_mensagem.setPlaceholderText("Diga ou digite um comando…")
+        self.campo_mensagem.setClearButtonEnabled(True)
+        self.campo_mensagem.returnPressed.connect(self._enviar_mensagem)
+        self.campo_mensagem.cancelar.connect(self._ocultar_entrada_texto)
+        botao_enviar = QPushButton("ENVIAR  ↗")
+        botao_enviar.setObjectName("botaoEnviar")
+        botao_enviar.clicked.connect(self._enviar_mensagem)
+        entrada.addWidget(self.campo_mensagem, 1)
+        entrada.addWidget(botao_enviar)
+        layout.addLayout(entrada)
+
+        return painel
+
+    def _criar_rodape(self):
+        rodape = QFrame()
+        rodape.setStyleSheet("QFrame { background:transparent; border-top:1px solid rgba(62,145,174,70); }")
+        layout = QHBoxLayout(rodape)
+        layout.setContentsMargins(0, 8, 0, 0)
+        layout.setSpacing(14)
+
+        self._metricas = {}
+        metricas = QWidget()
+        metricas_layout = QHBoxLayout(metricas)
+        metricas_layout.setContentsMargins(0, 0, 0, 0)
+        metricas_layout.setSpacing(12)
+        for chave, rotulo in (("cpu", "PROCESSADOR"), ("ram", "MEMÓRIA RAM"), ("disco", "ARMAZENAMENTO")):
+            metricas_layout.addWidget(self._criar_metrica(chave, rotulo), 1)
+        layout.addWidget(metricas, 2)
+
+        separador = QFrame()
+        separador.setFrameShape(QFrame.Shape.VLine)
+        separador.setStyleSheet("color:rgba(73,143,167,90);")
+        separador.setFixedHeight(42)
+        layout.addWidget(separador)
+
+        modulos = QHBoxLayout()
+        modulos.setSpacing(12)
+        for indice in range(len(self._modulos_online)):
+            chip = QWidget()
+            chip_linha = QHBoxLayout(chip)
+            chip_linha.setContentsMargins(0, 0, 0, 0)
+            chip_linha.setSpacing(5)
+            led = QLabel("●")
+            texto = QLabel(self._modulos_detalhes[indice])
+            texto.setObjectName("metadado")
+            chip_linha.addWidget(led)
+            chip_linha.addWidget(texto)
+            modulos.addWidget(chip)
+            self._modulos_widgets.append((led, texto))
+            self._atualizar_chip_modulo(indice)
+        layout.addLayout(modulos)
+
+        self.rotulo_atualizacao = QLabel("J.A.R.V.I.S.  ·  SISTEMA LOCAL")
+        self.rotulo_atualizacao.setObjectName("metadado")
+        self.rotulo_atualizacao.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        layout.addWidget(self.rotulo_atualizacao, 6)
+        rodape.setFixedHeight(52)
+        return rodape
+
+    def _criar_metrica(self, chave, rotulo):
+        widget = QWidget()
+        layout = QVBoxLayout(widget)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(3)
+        cabecalho = QHBoxLayout()
+        titulo = QLabel(rotulo)
+        titulo.setObjectName("metadado")
+        valor = QLabel("--")
+        valor.setStyleSheet("color:#83e6f4; font-size:10px; font-weight:600;")
+        cabecalho.addWidget(titulo)
+        cabecalho.addStretch(1)
+        cabecalho.addWidget(valor)
         barra = QProgressBar()
         barra.setRange(0, 100)
         barra.setValue(0)
         barra.setTextVisible(False)
-        barra.setFixedHeight(5)
-        barra.setStyleSheet(
-            "QProgressBar { background: #132634; border: 0; border-radius: 2px; }"
-            f"QProgressBar::chunk {{ background: {CIANO}; border-radius: 2px; }}"
-        )
+        barra.setFixedHeight(3)
+        layout.addLayout(cabecalho)
         layout.addWidget(barra)
-        return valor, barra
+        self._metricas[chave] = (valor, barra)
+        return widget
 
-    def _criar_centro(self):
-        centro = QWidget()
-        layout = QHBoxLayout(centro)
-        layout.setContentsMargins(2, 0, 2, 0)
-        layout.setSpacing(13)
+    def _atualizar_relogio(self):
+        agora = datetime.now()
+        self.rotulo_hora.setText(agora.strftime("%H:%M:%S"))
+        data = f"{self.DIAS[agora.weekday()]}  /  {agora.day:02d} {self.MESES[agora.month - 1]} {agora.year}"
+        self.rotulo_data.setText(data.upper())
 
-        painel_nucleo = QFrame()
-        painel_nucleo.setObjectName("painelNucleo")
-        painel_nucleo.setStyleSheet(
-            "QFrame#painelNucleo { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,"
-            " stop:0 #0b2e59, stop:0.52 #082348, stop:1 #07172f);"
-            " border: 1px solid #2371a8; border-radius: 15px; }"
-        )
-        conteudo_nucleo = QVBoxLayout(painel_nucleo)
-        conteudo_nucleo.setContentsMargins(19, 16, 19, 17)
-        conteudo_nucleo.setSpacing(8)
+    def _atualizar_telemetria(self):
+        if psutil is None:
+            for valor, barra in self._metricas.values():
+                valor.setText("N/D")
+                barra.setValue(0)
+            return
+        try:
+            valores = {
+                "cpu": psutil.cpu_percent(interval=None),
+                "ram": psutil.virtual_memory().percent,
+                "disco": psutil.disk_usage(Path.home().anchor or os.path.abspath(os.sep)).percent,
+            }
+        except (OSError, ValueError, AttributeError, NotImplementedError, psutil.Error):
+            return
+        for chave, percentual in valores.items():
+            valor, barra = self._metricas[chave]
+            percentual = max(0, min(100, int(percentual)))
+            valor.setText(f"{percentual}%")
+            barra.setValue(percentual)
 
-        abertura = QLabel("NÚCLEO J.A.R.V.I.S.")
-        abertura.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        abertura.setStyleSheet(
-            f"color: {TEXTO}; font-size: 11px; font-weight: 700; letter-spacing: 2px;"
-        )
-        descricao = QLabel("CENTRAL HOLOGRÁFICA  /  SISTEMA ONLINE")
-        descricao.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        descricao.setStyleSheet(f"color: {SUAVE}; font-size: 8px; letter-spacing: 1px;")
-        conteudo_nucleo.addWidget(abertura)
-        conteudo_nucleo.addWidget(descricao)
-        conteudo_nucleo.addStretch(1)
+    def _atualizar_chip_modulo(self, indice):
+        if indice >= len(self._modulos_widgets):
+            return
+        led, texto = self._modulos_widgets[indice]
+        online = self._modulos_online[indice]
+        led.setStyleSheet("color:#62e3ae; font-size:8px;" if online else "color:#fa806f; font-size:8px;")
+        texto.setText(self._modulos_detalhes[indice])
+        texto.setStyleSheet("color:#8fb8c8; font-size:9px;" if online else "color:#d98d83; font-size:9px;")
 
-        self.nucleo = NucleoHolografico()
-        self.nucleo.setFixedSize(224, 224)
-        conteudo_nucleo.addWidget(self.nucleo, 0, Qt.AlignmentFlag.AlignHCenter)
+    def _limpar_layout(self, layout):
+        while layout.count():
+            item = layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
 
-        self.estado = QLabel("TODOS OS SISTEMAS PRONTOS")
-        self.estado.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.estado.setStyleSheet(
-            f"color: {CIANO}; font-size: 14px; letter-spacing: 2px; font-weight: 700;"
-        )
-        conteudo_nucleo.addWidget(self.estado)
+    @staticmethod
+    def _dados_artigo(item):
+        if isinstance(item, dict):
+            return item
+        return {"titulo": str(item)}
 
-        self.botao_microfone = QPushButton("◉  MICROFONE ATIVO")
-        self.botao_microfone.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.botao_microfone.setMinimumHeight(38)
-        self.botao_microfone.clicked.connect(self._alternar_microfone)
-        self.botao_microfone.setStyleSheet(
-            "QPushButton { color: #9bead6; background: #0b211d; border: 1px solid #28614f;"
-            " border-radius: 8px; padding: 0 17px; font-size: 9px; font-weight: 700; letter-spacing: 1px; }"
-            "QPushButton:hover { background: #102f28; }"
-        )
-        conteudo_nucleo.addStretch(1)
-        conteudo_nucleo.addWidget(self.botao_microfone)
-        layout.addWidget(painel_nucleo, 2)
+    def _rotulo_feed(self, texto, objeto="metadado"):
+        rotulo = QLabel(str(texto))
+        rotulo.setObjectName(objeto)
+        rotulo.setWordWrap(True)
+        return rotulo
 
-        painel = QFrame()
-        painel.setObjectName("noticiaPrincipal")
-        painel.setStyleSheet(
-            "QFrame#noticiaPrincipal { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,"
-            " stop:0 #0b3263, stop:0.55 #08264e, stop:1 #071a36);"
-            " border: 1px solid #2371a8; border-radius: 15px; }"
-        )
-        artigo = QVBoxLayout(painel)
-        artigo.setContentsMargins(15, 13, 15, 14)
-        artigo.setSpacing(8)
+    def _criar_cartao_artigo(self, artigo, destaque=False, novo=False):
+        dados = self._dados_artigo(artigo)
+        cartao = QWidget()
+        layout = QVBoxLayout(cartao)
+        layout.setContentsMargins(0, 5, 0, 8)
+        layout.setSpacing(5)
 
-        faixa = QHBoxLayout()
-        self.categoria_manchete = QLabel("AGÊNCIA BRASIL  /  DESTAQUE")
-        self.categoria_manchete.setTextFormat(Qt.TextFormat.PlainText)
-        self.categoria_manchete.setStyleSheet(f"color: {CIANO}; font-size: 8px; font-weight: 700; letter-spacing: 1.2px;")
-        self.status_manchetes = QLabel("BUSCANDO NOTÍCIAS ATUAIS")
-        self.status_manchetes.setStyleSheet(f"color: {SUAVE}; font-size: 8px; letter-spacing: .5px;")
-        faixa.addWidget(self.categoria_manchete)
-        faixa.addStretch(1)
-        faixa.addWidget(self.status_manchetes)
-        artigo.addLayout(faixa)
+        fonte = str(dados.get("fonte") or dados.get("categoria") or "J.A.R.V.I.S.")
+        categoria = str(dados.get("categoria") or "ATUALIZAÇÃO")
+        marcador = "  ·  NOVO" if novo else ""
+        layout.addWidget(self._rotulo_feed(f"{categoria.upper()}  ·  {fonte.upper()}{marcador}", "metadado"))
 
-        self.imagem_manchete = QLabel("SINAL DE NOTÍCIAS\nAGUARDANDO DADOS ATUAIS")
-        self.imagem_manchete.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.imagem_manchete.setMinimumHeight(175)
-        self.imagem_manchete.setMaximumHeight(350)
-        self.imagem_manchete.setStyleSheet(
-            "color: #71cfff; background: qlineargradient(x1:0,y1:0,x2:1,y2:1,"
-            " stop:0 #164d8c, stop:0.5 #08244b, stop:1 #06162e);"
-            " border: 1px solid #1c5a91; border-radius: 10px; font-size: 10px;"
-            " font-weight: 700; letter-spacing: 2px;"
-        )
-        self.imagem_manchete.setScaledContents(False)
-        artigo.addWidget(self.imagem_manchete, 1)
+        titulo = QLabel(str(dados.get("titulo") or "Sem título"))
+        titulo.setObjectName("tituloNoticia" if destaque else "tituloSecundario")
+        titulo.setWordWrap(True)
+        layout.addWidget(titulo)
 
-        self.titulo_manchete = QLabel("Carregando o destaque mais recente...")
-        self.titulo_manchete.setTextFormat(Qt.TextFormat.PlainText)
-        self.titulo_manchete.setWordWrap(True)
-        self.titulo_manchete.setMinimumHeight(48)
-        self.titulo_manchete.setStyleSheet(f"color: #f1f8ff; font-size: 19px; font-weight: 700;")
-        artigo.addWidget(self.titulo_manchete)
+        resumo = str(dados.get("resumo") or "").strip()
+        if resumo:
+            if len(resumo) > 430:
+                resumo = resumo[:427].rsplit(" ", 1)[0] + "…"
+            descricao = QLabel(resumo)
+            descricao.setObjectName("textoSuave")
+            descricao.setWordWrap(True)
+            layout.addWidget(descricao)
 
-        self.resumo_manchete = QLabel("As manchetes são obtidas do feed atual da Agência Brasil.")
-        self.resumo_manchete.setTextFormat(Qt.TextFormat.PlainText)
-        self.resumo_manchete.setWordWrap(True)
-        self.resumo_manchete.setMaximumHeight(43)
-        self.resumo_manchete.setStyleSheet(f"color: #b8d0e3; font-size: 9px;")
-        artigo.addWidget(self.resumo_manchete)
+        publicado = str(dados.get("publicado") or "").strip()
+        if publicado:
+            layout.addWidget(self._rotulo_feed(publicado, "metadado"))
+        return cartao
 
-        rodape_artigo = QHBoxLayout()
-        self.fonte_manchete = QLabel("FONTE  /  AGÊNCIA BRASIL")
-        self.fonte_manchete.setTextFormat(Qt.TextFormat.PlainText)
-        self.fonte_manchete.setStyleSheet(f"color: #82a9c7; font-size: 8px; letter-spacing: .8px;")
-        rodape_artigo.addWidget(self.fonte_manchete, 1)
-        self.botao_abrir_manchete = QPushButton("ABRIR MATÉRIA ↗")
-        self.botao_abrir_manchete.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.botao_abrir_manchete.setEnabled(False)
-        self.botao_abrir_manchete.clicked.connect(self._abrir_manchete)
-        self.botao_abrir_manchete.setStyleSheet(
-            "QPushButton { color: #a8edff; background: #0a3766; border: 1px solid #2878ac;"
-            " border-radius: 6px; padding: 7px 11px; font-size: 8px; font-weight: 700; }"
-            "QPushButton:hover { background: #10518b; }"
-            "QPushButton:disabled { color: #668399; background: #0a223d; border-color: #1c3b56; }"
-        )
-        rodape_artigo.addWidget(self.botao_abrir_manchete)
-        artigo.addLayout(rodape_artigo)
-        layout.addWidget(painel, 3)
-        return centro
+    def _renderizar_feed(self):
+        self._limpar_layout(self.feed_layout)
 
-    def _criar_conversa(self):
-        coluna = QWidget()
-        layout = QVBoxLayout(coluna)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(6)
+        if self._manchetes is None:
+            aviso = (
+                "Não foi possível carregar as manchetes agora."
+                if self._manchetes_indisponiveis
+                else "As manchetes aparecerão aqui assim que a conexão estiver pronta."
+            )
+            self.feed_layout.addWidget(self._criar_cartao_artigo({"categoria": "NOTÍCIAS", "titulo": aviso}, True))
+        elif not self._manchetes:
+            self.feed_layout.addWidget(self._criar_cartao_artigo({"categoria": "NOTÍCIAS", "titulo": "Nenhuma manchete disponível neste momento."}, True))
+        else:
+            principal = self._manchetes[0]
+            self.feed_layout.addWidget(self._criar_cartao_artigo(principal, True))
+            if len(self._manchetes) > 1:
+                self.feed_layout.addWidget(self._rotulo_feed("MAIS NOTÍCIAS", "secao"))
+                for artigo in self._manchetes[1:]:
+                    self.feed_layout.addWidget(self._criar_cartao_artigo(artigo))
 
-        painel, conteudo = self._painel("Comunicação com JARVIS", "VOZ / TEXTO")
-        self.conversa = QTextBrowser()
-        self.conversa.setOpenExternalLinks(False)
-        self.conversa.setStyleSheet(
-            "QTextBrowser { background: transparent; border: none; color: #dcebf2;"
-            " font-size: 10px; padding: 0; }"
-            "QScrollBar:vertical { background: transparent; width: 5px; margin: 0; }"
-            "QScrollBar::handle:vertical { background: #28495a; border-radius: 2px; min-height: 22px; }"
-            "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
-        )
-        self.conversa.setPlaceholderText("Aguardando comunicação...")
-        self.conversa.setMinimumHeight(38)
-        self.conversa.setMaximumHeight(52)
-        conteudo.addWidget(self.conversa, 1)
-
-        entrada = QHBoxLayout()
-        self.campo_mensagem = QLineEdit()
-        self.campo_mensagem.setPlaceholderText("Fale com o JARVIS...")
-        self.campo_mensagem.setMinimumHeight(43)
-        self.campo_mensagem.returnPressed.connect(self._enviar_mensagem)
-        self.campo_mensagem.setStyleSheet(
-            "QLineEdit { color: #e4f3f8; background: #08121b; border: 1px solid #234355;"
-            " border-radius: 8px; padding: 0 12px; font-size: 10px; }"
-            f"QLineEdit:focus {{ border: 1px solid {CIANO}; }}"
-        )
-        enviar = QPushButton("ENVIAR")
-        enviar.setCursor(Qt.CursorShape.PointingHandCursor)
-        enviar.setMinimumHeight(43)
-        enviar.clicked.connect(self._enviar_mensagem)
-        enviar.setStyleSheet(
-            f"QPushButton {{ color: #061117; background: {CIANO}; border: none; border-radius: 8px;"
-            " padding: 0 13px; font-size: 9px; font-weight: 800; letter-spacing: .7px; }"
-            "QPushButton:hover { background: #8cf4fc; }"
-        )
-        entrada.addWidget(self.campo_mensagem, 1)
-        entrada.addWidget(enviar)
-        conteudo.addLayout(entrada)
-        layout.addWidget(painel, 1)
-        return coluna
+        divisoria = QFrame()
+        divisoria.setFixedHeight(1)
+        divisoria.setStyleSheet("background:rgba(62,132,157,75); border:none;")
+        self.feed_layout.addWidget(divisoria)
+        self.feed_layout.addWidget(self._rotulo_feed("DESCOBERTAS", "secao"))
+        if self._descobertas is None and not self._descobertas_indisponiveis:
+            self.feed_layout.addWidget(self._rotulo_feed("Carregando ciência e tecnologia…", "textoSuave"))
+        elif self._descobertas_indisponiveis:
+            self.feed_layout.addWidget(self._rotulo_feed("Não foi possível atualizar as fontes de ciência e tecnologia.", "textoSuave"))
+        elif not self._descobertas:
+            self.feed_layout.addWidget(self._rotulo_feed("Nenhuma descoberta nova disponível.", "textoSuave"))
+        else:
+            for artigo in self._descobertas[:5]:
+                dados = self._dados_artigo(artigo)
+                chave = f"{dados.get('fonte', '')}|{dados.get('titulo', '')}".casefold()
+                self.feed_layout.addWidget(
+                    self._criar_cartao_artigo(artigo, novo=chave in self._descobertas_novas)
+                )
+        self.feed_layout.addStretch(1)
 
     @Slot(object)
     def atualizar_manchetes(self, manchetes):
         if manchetes is None:
-            if not getattr(self, "_artigos_manchetes", None):
-                self.status_manchetes.setText("SEM CONEXÃO COM O FEED")
-                self.titulo_manchete.setText("Não foi possível carregar as notícias agora.")
-                self.resumo_manchete.setText("O JARVIS tentará atualizar novamente em breve.")
-            else:
-                self.status_manchetes.setText("FALHA NA ATUALIZAÇÃO · MANTENDO AS ÚLTIMAS")
+            self.rotulo_feed_status.setText("SEM CONEXÃO")
+            self._manchetes_indisponiveis = True
+            if self._manchetes is None:
+                self._renderizar_feed()
             return
-
-        resultados = []
-        for item in manchetes:
-            if isinstance(item, dict):
-                artigo = dict(item)
-            else:
-                artigo = {"titulo": str(item).strip(), "fonte": "Agência Brasil"}
-            if artigo.get("titulo"):
-                resultados.append(artigo)
-        if not resultados:
-            self.status_manchetes.setText("NENHUMA MATÉRIA DISPONÍVEL")
-            return
-
-        self._artigos_manchetes = resultados
-        self.status_manchetes.setText(f"ATUALIZADO · {datetime.now().strftime('%H:%M')}")
-        principal = resultados[0]
-        titulo = principal.get("titulo", "")
-        self.titulo_manchete.setText(titulo)
-        self.resumo_manchete.setText(
-            principal.get("resumo") or "Acesse a matéria para ler todos os detalhes."
-        )
-        fonte = principal.get("fonte") or "Agência Brasil"
-        publicado = principal.get("publicado", "")
-        self.fonte_manchete.setText(
-            f"FONTE  /  {fonte.upper()}" + (f"  ·  {publicado}" if publicado else "")
-        )
-        categoria = principal.get("categoria") or "Destaque"
-        self.categoria_manchete.setText(f"{fonte.upper()}  /  {categoria.upper()}")
-        self._link_manchete = principal.get("link", "")
-        self.botao_abrir_manchete.setEnabled(bool(self._link_manchete))
-
-        self._url_imagem_atual = principal.get("imagem", "")
-        self._imagem_manchete = QPixmap()
-        self.imagem_manchete.clear()
-        if self._url_imagem_atual:
-            self.imagem_manchete.setText("CARREGANDO IMAGEM DA MATÉRIA...")
-            self._carregar_imagem_manchete(self._url_imagem_atual)
-        else:
-            self.imagem_manchete.setText("ATUALIZAÇÃO AO VIVO  /  AGÊNCIA BRASIL")
-
-        for indice, cartao in enumerate(self.manchetes_secundarias):
-            artigo = resultados[indice + 1] if indice + 1 < len(resultados) else None
-            if artigo:
-                cartao.setText(f"{indice + 2:02d}  /  {artigo['titulo']}")
-                cartao.setToolTip(artigo.get("resumo", ""))
-            else:
-                cartao.setText("Nenhuma outra manchete disponível neste momento.")
-
-        self.status_outras_noticias.setText(
-            f"{len(resultados)} manchetes · feed atualizado às {datetime.now().strftime('%H:%M')}"
-        )
+        self._manchetes = list(manchetes)
+        self._manchetes_indisponiveis = False
+        self.rotulo_feed_status.setText("AO VIVO")
+        self.rotulo_feed_atualizacao.setText(f"ATUALIZADO  ·  {datetime.now().strftime('%H:%M')}")
+        self._renderizar_feed()
 
     @Slot(object, object)
     def atualizar_descobertas(self, descobertas, novas=False):
-        if descobertas is None:
-            if not getattr(self, "_descobertas_atuais", None):
-                self.status_descobertas.setText("Feeds de pesquisa indisponíveis no momento.")
-            return
-
-        artigos = [
-            dict(item) for item in descobertas
-            if isinstance(item, dict) and item.get("titulo")
-        ]
-        if not artigos:
-            self.status_descobertas.setText("Nenhuma publicação nova nos feeds acompanhados.")
-            return
-
-        self._descobertas_atuais = artigos
-        horario = datetime.now().strftime("%H:%M")
-        for indice, cartao in enumerate(self.descobertas_labels):
-            if indice < len(artigos):
-                artigo = artigos[indice]
-                cartao.setText(f"{artigo.get('fonte', 'Pesquisa')}  /  {artigo['titulo']}")
-                cartao.setToolTip(artigo.get("resumo", ""))
-            else:
-                cartao.setText("Sem outra descoberta em destaque.")
-        if len(artigos) > len(self.descobertas_labels):
-            resumo_completo = "\n".join(item["titulo"] for item in artigos)
-            self.descobertas_labels[-1].setToolTip(resumo_completo)
-
-        if novas:
-            quantidade = len(novas) if isinstance(novas, (list, tuple)) else 1
-            self.status_descobertas.setText(f"{quantidade} NOVA(S) DESCOBERTA(S) · {horario}")
-            lista_novas = novas if isinstance(novas, (list, tuple)) else artigos
-            titulos = [item.get("titulo", "") for item in lista_novas[:2] if isinstance(item, dict)]
-            resumo = "\n".join(titulos) or "Há novas publicações nos feeds de pesquisa."
-            if self.icone_bandeja:
-                self.icone_bandeja.showMessage(
-                    "J.A.R.V.I.S. encontrou novidades",
-                    resumo,
-                    QSystemTrayIcon.MessageIcon.Information,
-                    9000,
-                )
-        else:
-            self.status_descobertas.setText(
-                f"{len(artigos)} publicações acompanhadas · atualizado às {horario}"
-            )
-
-    def _carregar_imagem_manchete(self, url):
-        from threading import Thread
-        import urllib.request
-
-        def buscar():
-            dados = b""
-            try:
-                pedido = urllib.request.Request(
-                    url, headers={"User-Agent": "JarvisAssistente/1.0"}
-                )
-                with urllib.request.urlopen(pedido, timeout=5) as resposta:
-                    dados = resposta.read(5_000_000)
-            except (OSError, ValueError):
-                pass
-            self.imagem_manchete_carregada.emit(url, dados)
-
-        Thread(target=buscar, name="jarvis-imagem-noticia", daemon=True).start()
-
-    @Slot(str, bytes)
-    def _mostrar_imagem_manchete(self, url, dados):
-        if url != self._url_imagem_atual or not dados:
-            if url == self._url_imagem_atual and not dados:
-                self.imagem_manchete.setText("IMAGEM INDISPONÍVEL  /  MATÉRIA ATUALIZADA")
-            return
-        imagem = QPixmap()
-        if imagem.loadFromData(dados):
-            self._imagem_manchete = imagem
-            self._ajustar_imagem_manchete()
-
-    def _ajustar_imagem_manchete(self):
-        if (
-            hasattr(self, "imagem_manchete")
-            and hasattr(self, "_imagem_manchete")
-            and not self._imagem_manchete.isNull()
-        ):
-            self.imagem_manchete.setText("")
-            self.imagem_manchete.setPixmap(
-                self._imagem_manchete.scaled(
-                    self.imagem_manchete.size(),
-                    Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                    Qt.TransformationMode.SmoothTransformation,
-                )
-            )
-
-    def _abrir_manchete(self):
-        import webbrowser
-
-        link = getattr(self, "_link_manchete", "")
-        if link:
-            webbrowser.open_new_tab(link)
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self._ajustar_imagem_manchete()
-
-    def _criar_rodape(self):
-        rodape = QFrame()
-        rodape.setStyleSheet("background: transparent; border-top: 1px solid #142a38;")
-        layout = QHBoxLayout(rodape)
-        layout.setContentsMargins(2, 11, 2, 0)
-        self.rodape_status = QLabel("PROCESSAMENTO LOCAL  •  INTERFACE PRONTA")
-        self.rodape_status.setStyleSheet(f"color: {SUAVE}; font-size: 8px; letter-spacing: 1.2px;")
-        self.status_atualizacao = QLabel("ATUALIZADOR  /  VERIFICANDO GITHUB")
-        self.status_atualizacao.setStyleSheet(f"color: {SUAVE}; font-size: 8px; letter-spacing: .8px;")
-        versao = QLabel("J.A.R.V.I.S.  /  INTERFACE DE OPERAÇÕES")
-        versao.setStyleSheet(f"color: #476272; font-size: 8px; letter-spacing: 1px;")
-        layout.addWidget(self.rodape_status)
-        layout.addStretch(1)
-        layout.addWidget(self.status_atualizacao)
-        layout.addSpacing(20)
-        layout.addWidget(versao)
-        return rodape
+        self._descobertas_indisponiveis = descobertas is None
+        self._descobertas = list(descobertas) if descobertas is not None else None
+        self._descobertas_novas = {
+            f"{item.get('fonte', '')}|{item.get('titulo', '')}".casefold()
+            for item in (novas or [])
+            if isinstance(item, dict)
+        }
+        self._renderizar_feed()
 
     @Slot(object)
     def atualizar_status_atualizacao(self, resultado):
-        status = resultado.get("status")
-        atual = resultado.get("atual", "")
-        versao = resultado.get("versao", "")
+        self._status_atualizacao = dict(resultado or {})
+        status = self._status_atualizacao.get("status", "")
         mensagens = {
-            "sem_release": f"JARVIS v{atual}  /  AGUARDANDO PRIMEIRA RELEASE",
-            "atualizado": f"JARVIS v{atual}  /  ATUALIZADO",
-            "pronta": f"VERSÃO {versao} PRONTA  /  APLICAR AO FECHAR",
-            "melhorias_pausadas": f"VERSÃO {versao} DISPONÍVEL  /  MELHORIAS PAUSADAS",
-            "release_incompleta": f"VERSÃO {versao}  /  PACOTE DE ATUALIZAÇÃO AUSENTE",
-            "erro": "ATUALIZADOR  /  NOVA TENTATIVA PROGRAMADA",
+            "pronta": "NOVA VERSÃO PRONTA",
+            "atualizado": "JARVIS ATUALIZADO",
+            "sem_release": "JARVIS ATUALIZADO",
+            "melhorias_pausadas": "MELHORIAS PAUSADAS",
+            "release_incompleta": "ATUALIZAÇÃO INCOMPLETA",
+            "erro": "VERIFICAÇÃO INDISPONÍVEL",
         }
-        texto = mensagens.get(status, "ATUALIZADOR  /  AGUARDANDO")
-        self.status_atualizacao.setText(texto)
-        self.status_atualizacao.setToolTip(resultado.get("notas") or resultado.get("detalhe", ""))
-
-        if status == "pronta" and resultado.get("avisar") and self.icone_bandeja:
-            novidades = resultado.get("notas") or "Novidades e correções desta versão."
-            self.icone_bandeja.showMessage(
-                f"J.A.R.V.I.S. · atualização {versao}",
-                f"Baixada e validada. Será instalada ao fechar; o JARVIS abrirá atualizado.\n{novidades[:180]}",
-                QSystemTrayIcon.MessageIcon.Information,
-                12000,
-            )
-
-    def _configurar_relogio(self):
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self._atualizar_relogio)
-        self.timer.timeout.connect(self._atualizar_metricas)
-        self.timer.start(1000)
-        self._atualizar_relogio()
-
-    def _atualizar_relogio(self):
-        agora = datetime.now()
-        self.relogio.setText(agora.strftime("%H:%M:%S"))
-        dias = ("SEGUNDA", "TERÇA", "QUARTA", "QUINTA", "SEXTA", "SÁBADO", "DOMINGO")
-        meses = ("JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ")
-        self.data.setText(
-            f"{dias[agora.weekday()]}  /  {agora.day:02d} {meses[agora.month - 1]} {agora.year}"
-        )
-
-    def _atualizar_metricas(self):
-        if psutil is None:
-            self.cpu_valor.setText("N/D")
-            self.ram_valor.setText("N/D")
-            self.disco_valor.setText("N/D")
-            return
-        cpu = psutil.cpu_percent()
-        ram = psutil.virtual_memory().percent
-        disco = psutil.disk_usage("C:\\").percent
-        self.cpu_valor.setText(f"{cpu:.0f}%")
-        self.cpu_barra.setValue(int(cpu))
-        self.ram_valor.setText(f"{ram:.0f}%")
-        self.ram_barra.setValue(int(ram))
-        self.disco_valor.setText(f"{disco:.0f}%")
-        self.disco_barra.setValue(int(disco))
-
-    def _alternar_microfone(self):
-        self._microfone_ativo = not self._microfone_ativo
-        estado = self._microfone_ativo
-        self.botao_microfone.setText("  MICROFONE ATIVO" if estado else "  MICROFONE PAUSADO")
-        cor = "#9bead6" if estado else "#9bb0bd"
-        fundo = "#0b211d" if estado else "#17212a"
-        borda = "#28614f" if estado else "#354754"
-        self.botao_microfone.setStyleSheet(
-            f"QPushButton {{ color: {cor}; background: {fundo}; border: 1px solid {borda};"
-            " border-radius: 8px; padding: 0 17px; font-size: 9px; font-weight: 700; letter-spacing: 1px; }"
-            "QPushButton:hover { background: #102f28; }"
-        )
-        self.alternar_microfone.emit(estado)
-        if estado:
-            self.estado_ouvindo()
-        else:
-            self.estado_pronto("MICROFONE EM PAUSA")
+        self.rotulo_atualizacao.setText(mensagens.get(status, "J.A.R.V.I.S.  ·  SISTEMA LOCAL"))
 
     def marcar_microfone_indisponivel(self, detalhe=""):
         self._microfone_ativo = False
-        self.botao_microfone.setText("  MICROFONE INDISPONÍVEL")
-        self.botao_microfone.setEnabled(False)
-        self.botao_microfone.setStyleSheet(
-            "QPushButton { color: #8a9ca7; background: #17212a; border: 1px solid #354754;"
-            " border-radius: 8px; padding: 0 17px; font-size: 9px; font-weight: 700; letter-spacing: 1px; }"
-        )
-        if detalhe:
-            self.rodape_status.setText(f"ÁUDIO INDISPONÍVEL: {escape(str(detalhe))[:70]}")
+        self._detalhe_audio = str(detalhe)
         self.definir_modulo(1, "ÁUDIO INDISPONÍVEL", False)
         self.estado_pronto("MODO DE TEXTO DISPONÍVEL")
+        self._atualizar_microfone_ui()
 
     @property
     def microfone_ativo(self):
         return self._microfone_ativo
 
     def definir_modulo(self, indice, texto, online):
-        if not 0 <= indice < len(self.modulos):
+        if not 0 <= indice < len(self._modulos_online):
             return
-        self._modulos_online[indice] = online
-        self.modulos[indice].setText("●  " + texto)
-        cor = "#7ce4c1" if online else "#f18b91"
-        self.modulos[indice].setStyleSheet(
-            f"color: {cor}; font-size: 8px; letter-spacing: .5px;"
-        )
-        total = sum(self._modulos_online)
-        self.modulos_online_label.setText(f"{total} / 4 ATIVOS")
+        self._modulos_online[indice] = bool(online)
+        self._modulos_detalhes[indice] = str(texto)
+        self._atualizar_chip_modulo(indice)
+
+    def adicionar_mensagem(self, autor, mensagem):
+        registro = (str(autor), str(mensagem))
+        self._mensagens.append(registro)
+        del self._mensagens[:-100]
+        if self.rotulo_conversa_vazia is not None:
+            self.rotulo_conversa_vazia.deleteLater()
+            self.rotulo_conversa_vazia = None
+        self._inserir_balao(*registro)
+        while self.conversa_layout.count() > 61:
+            item = self.conversa_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        QTimer.singleShot(0, lambda: self.conversa_scroll.verticalScrollBar().setValue(
+            self.conversa_scroll.verticalScrollBar().maximum()
+        ))
+
+    def _inserir_balao(self, autor, mensagem):
+        usuario = autor.casefold() in {"você", "voce", "usuário", "usuario"}
+        linha = QWidget()
+        linha_layout = QHBoxLayout(linha)
+        linha_layout.setContentsMargins(0, 0, 0, 0)
+        linha_layout.setSpacing(0)
+
+        balao = QWidget()
+        balao.setMaximumWidth(520)
+        balao_layout = QVBoxLayout(balao)
+        balao_layout.setContentsMargins(0, 0, 0, 8)
+        balao_layout.setSpacing(6)
+        cabecalho = QHBoxLayout()
+        nome = QLabel("VOCÊ" if usuario else "J.A.R.V.I.S.")
+        nome.setStyleSheet("color:#70d9ed; font-size:9px; font-weight:600; letter-spacing:1px; border:none; background:transparent;")
+        horario = QLabel(datetime.now().strftime("%H:%M"))
+        horario.setStyleSheet("color:#6d94a3; font-size:9px; border:none; background:transparent;")
+        cabecalho.addWidget(nome)
+        cabecalho.addStretch(1)
+        cabecalho.addWidget(horario)
+        corpo = QLabel(mensagem)
+        corpo.setWordWrap(True)
+        corpo.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        corpo.setStyleSheet("color:#e3f0f4; font-size:10px; border:none; background:transparent;")
+        balao_layout.addLayout(cabecalho)
+        balao_layout.addWidget(corpo)
+
+        if usuario:
+            linha_layout.addStretch(1)
+            linha_layout.addWidget(balao)
+        else:
+            linha_layout.addWidget(balao)
+            linha_layout.addStretch(1)
+        self.conversa_layout.insertWidget(max(0, self.conversa_layout.count() - 1), linha)
+
+    def receber_texto(self, mensagem):
+        texto = str(mensagem).strip()
+        if texto:
+            self.enviar_comando.emit(texto)
+
+    def _mostrar_entrada_texto(self):
+        self.campo_mensagem.setFocus(Qt.FocusReason.ShortcutFocusReason)
+
+    def _ocultar_entrada_texto(self):
+        self.campo_mensagem.clear()
+        self.nucleo.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def _enviar_mensagem(self):
         mensagem = self.campo_mensagem.text().strip()
-        if not mensagem:
-            return
         self.campo_mensagem.clear()
-        self.adicionar_mensagem("Você", mensagem)
-        self.enviar_comando.emit(mensagem)
+        if mensagem:
+            self.adicionar_mensagem("Você", mensagem)
+            self.enviar_comando.emit(mensagem)
 
-    def adicionar_mensagem(self, autor, mensagem):
-        cor_autor = "#54dce9" if autor.lower() in {"jarvis", "assistente"} else "#a7c2d0"
-        texto = escape(str(mensagem)).replace("\n", "<br>")
-        horario = datetime.now().strftime("%H:%M")
-        self.conversa.append(
-            f'<div style="margin: 8px 0 13px;">'
-            f'<span style="color:{cor_autor}; font-size:9px; font-weight:700; letter-spacing:1px;">'
-            f'{escape(str(autor).upper())}</span>'
-            f'<span style="color:#536c7b; font-size:8px;">  {horario}</span>'
-            f'<div style="color:#d9e8ef; margin-top:4px; line-height:1.5;">{texto}</div></div>'
-        )
-        barra = self.conversa.verticalScrollBar()
-        barra.setValue(barra.maximum())
+    def _atualizar_microfone_ui(self):
+        if not hasattr(self, "botao_microfone"):
+            return
+        if self._microfone_ativo:
+            self.botao_microfone.setText("PAUSAR MICROFONE")
+            self.rotulo_microfone.setText("●  MICROFONE ATIVO")
+            self.rotulo_microfone.setStyleSheet("color:#76dcb7; font-size:9px; letter-spacing:1px;")
+        else:
+            self.botao_microfone.setText("ATIVAR MICROFONE")
+            self.rotulo_microfone.setText("●  MICROFONE EM PAUSA")
+            self.rotulo_microfone.setStyleSheet("color:#d69b69; font-size:9px; letter-spacing:1px;")
 
-    def _definir_estado(self, estado, texto, cor=None):
+    def _alternar_microfone(self):
+        self._microfone_ativo = not self._microfone_ativo
+        self.alternar_microfone.emit(self._microfone_ativo)
+        self._atualizar_microfone_ui()
+        if self._microfone_ativo:
+            self.estado_ouvindo()
+        else:
+            self.estado_pronto("MICROFONE EM PAUSA")
+
+    def _definir_estado(self, estado, texto):
         self._estado = estado
+        self._texto_estado = str(texto)
         self.nucleo.definir_estado(estado)
-        self.estado.setText(texto)
-        cor = cor or self.nucleo.CORES[estado].name()
-        self.estado.setStyleSheet(
-            f"color: {cor}; font-size: 14px; letter-spacing: 2px; font-weight: 700;"
-        )
+        if hasattr(self, "rotulo_estado"):
+            self.rotulo_estado.setText(self._texto_estado)
+            cores = {
+                "pronto": "#ffd477", "ouvindo": "#69e4bd", "pensando": "#86dced",
+                "falando": "#ffac58", "erro": "#ff786e", "pausado": "#d69b69",
+            }
+            self.rotulo_estado.setStyleSheet(
+                f"color:{cores.get(estado, '#ffd477')}; font-size:15px; font-weight:600; letter-spacing:3px;"
+            )
 
-    def estado_pronto(self, texto="TODOS OS SISTEMAS PRONTOS"):
+    def estado_pronto(self, texto="PRONTO PARA AJUDAR"):
         estado = "pronto" if self._microfone_ativo else "pausado"
         self._definir_estado(estado, texto)
 
@@ -877,13 +706,15 @@ class JanelaJarvis(QMainWindow):
             self._definir_estado("ouvindo", "ESCUTANDO")
 
     def estado_pensando(self):
-        self._definir_estado("pensando", "PROCESSANDO")
+        self._definir_estado("pensando", "ANALISANDO")
 
     def estado_falando(self):
-        self._definir_estado("falando", "FALANDO")
+        self._definir_estado("falando", "RESPONDENDO")
 
     def estado_erro(self, detalhe=""):
-        self._definir_estado("erro", "ATENÇÃO: FALHA NO SISTEMA")
-        if detalhe:
-            self.rodape_status.setText(f"SISTEMA: {escape(str(detalhe))[:90]}")
+        self._detalhe_erro = str(detalhe)
+        self._definir_estado("erro", "ATENÇÃO AO SISTEMA")
 
+    def showEvent(self, evento):
+        super().showEvent(evento)
+        self.nucleo.setFocus(Qt.FocusReason.OtherFocusReason)

@@ -1,47 +1,21 @@
+"""Memória de conversa e fatos persistentes do JARVIS."""
 import json
 from pathlib import Path
-from config import MAX_HISTORICO
-
-PASTA_PROJETO = Path(__file__).resolve().parents[1]
-PASTA_DADOS = PASTA_PROJETO / "dados"
-ARQUIVO = PASTA_DADOS / "memoria.json"
-
-PASTA_DADOS.mkdir(exist_ok=True)
-
-memoria_conversa = []
-
-
-def adicionar(role, mensagem):
-
-    memoria_conversa.append({
-        "role": role,
-        "content": mensagem
-    })
-
-    if len(memoria_conversa) > MAX_HISTORICO:
-        del memoria_conversa[:-MAX_HISTORICO]
-
-
-def obter():
-    return memoria_conversa
-
-
+try:
+    from config import MAX_HISTORICO
+except ImportError:
+    MAX_HISTORICO=30
+RAIZ=Path(__file__).resolve().parents[1]; PASTA_DADOS=RAIZ/"dados"; ARQUIVO=PASTA_DADOS/"memoria.json"
+memoria_conversa=[]
+def adicionar(role,mensagem):
+    memoria_conversa.append({"role":str(role),"content":str(mensagem)})
+    limite=max(1,int(MAX_HISTORICO))
+    if len(memoria_conversa)>limite: del memoria_conversa[:-limite]
+def obter(): return list(memoria_conversa)
 def carregar_memoria():
-
-    if not ARQUIVO.exists():
-
-        with ARQUIVO.open("w", encoding="utf-8") as f:
-            json.dump({}, f)
-
-    with ARQUIVO.open("r", encoding="utf-8") as f:
-        return json.load(f)
-
-
-def salvar_memoria(chave, valor):
-
-    memoria = carregar_memoria()
-
-    memoria[chave] = valor
-
-    with ARQUIVO.open("w", encoding="utf-8") as f:
-        json.dump(memoria, f, indent=4, ensure_ascii=False)
+    try: dados=json.loads(ARQUIVO.read_text(encoding="utf-8"))
+    except (OSError,ValueError,TypeError): dados={}
+    return dados if isinstance(dados,dict) else {}
+def salvar_memoria(chave,valor):
+    dados=carregar_memoria(); dados[str(chave)]=valor; PASTA_DADOS.mkdir(parents=True,exist_ok=True)
+    tmp=ARQUIVO.with_suffix(".json.tmp"); tmp.write_text(json.dumps(dados,ensure_ascii=False,indent=2),encoding="utf-8"); tmp.replace(ARQUIVO)

@@ -3,6 +3,7 @@
 import sys
 
 from core.assistente import Assistente
+from core.instancia import InstanciaUnica
 
 
 def _preparar_console():
@@ -14,8 +15,15 @@ def _preparar_console():
 
 def main():
     _preparar_console()
-    assistente = Assistente()
-    assistente.iniciar()
+    instancia = InstanciaUnica()
+    if not instancia.adquirir():
+        print("O JARVIS já está aberto. Use o ícone na bandeja do Windows.")
+        return
+    try:
+        assistente = Assistente()
+        assistente.iniciar()
+    finally:
+        instancia.liberar()
 
 
 if __name__ == "__main__":

@@ -13,3 +13,10 @@ audio.wav
 assets/voz/*.onnx*
 tests/manual/*.wav
 docs/rascunhos/
+
+backups/
+workspace/
+config_temp.py
+registros.txt
+novas_noticias.txt
+configuracoes/

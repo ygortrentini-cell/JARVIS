@@ -20,8 +20,8 @@ class WorkerVoz(QObject):
 
             self.voz.falar(texto)
 
-            self.terminou.emit()
-
         except Exception as e:
             print(f"Erro na voz: {e}")
             self.erro.emit(str(e))
+        finally:
+            self.terminou.emit()

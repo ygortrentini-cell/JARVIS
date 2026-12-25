@@ -1,257 +1,154 @@
-"""Ferramentas para ler e alterar o projeto JARVIS a pedido do usuário."""
-
-import os
-import subprocess
+"""Ferramentas de leitura/edição limitadas à pasta do projeto JARVIS."""
 from pathlib import Path
-
-
-RAIZ_PROJETO = Path(__file__).resolve().parents[1]
-PASTAS_IGNORADAS = {
-    ".git", ".venv", "venv", "env", "node_modules", "__pycache__",
-    ".pytest_cache", ".mypy_cache", ".ruff_cache", "logs", "dados",
-    ".aws", ".codex", ".agents", ".env", ".ssh", "secrets",
-}
-EXTENSOES_TEXTO = {
-    ".py", ".md", ".txt", ".json", ".toml", ".yaml", ".yml", ".ini",
-    ".cfg", ".html", ".css", ".js", ".ts", ".tsx", ".jsx", ".bat",
-    ".ps1", ".xml", ".csv", ".sql", ".sh",
-}
-
-
-def _protegido(caminho):
-    nome = caminho.name.casefold()
-    return (
-        nome == ".env"
-        or nome.startswith(".env.")
-        or any(palavra in nome for palavra in ("secret", "credential", "token", "password"))
-        or caminho.suffix.casefold() in {".pem", ".pfx", ".p12", ".key"}
-    )
-
-
-def _caminho_projeto(caminho_relativo):
-    informado = str(caminho_relativo or ".").strip()
-    try:
-        destino = (RAIZ_PROJETO / informado).resolve()
-    except (OSError, RuntimeError):
-        return None, "Esse caminho não pôde ser validado com segurança."
-    try:
-        destino.relative_to(RAIZ_PROJETO)
-    except ValueError:
-        return None, "Só posso acessar arquivos dentro da pasta do projeto JARVIS."
-
-    partes = {parte.casefold() for parte in destino.relative_to(RAIZ_PROJETO).parts}
-    if partes.intersection(PASTAS_IGNORADAS):
-        return None, "Essa pasta está protegida contra leitura ou alteração pelo agente."
-    if _protegido(destino):
-        return None, "Esse tipo de arquivo contém dados sensíveis e não será acessado."
-    return destino, None
-
-
-def _iterar_arquivos(pasta):
-    if pasta.is_file():
-        if pasta.suffix.casefold() in EXTENSOES_TEXTO and not _protegido(pasta):
-            yield pasta
-        return
-
-    for atual, diretorios, nomes in os.walk(pasta):
-        diretorios[:] = [
-            nome for nome in diretorios
-            if nome.casefold() not in PASTAS_IGNORADAS
-        ]
-        for nome in nomes:
-            arquivo = Path(atual) / nome
-            if (
-                not arquivo.is_symlink()
-                and arquivo.suffix.casefold() in EXTENSOES_TEXTO
-                and not _protegido(arquivo)
-            ):
-                yield arquivo
-
-
+import os
+RAIZ_PROJETO=Path(__file__).resolve().parents[1]
+IGNORAR={".git","venv",".venv","env","__pycache__","node_modules","logs","dados",".idea","backups",".codex",".agents",".aws"}
+EXTENSOES={".py",".md",".txt",".json",".toml",".yaml",".yml",".ini",".cfg",".html",".css",".js",".ts",".bat",".ps1",".xml",".csv",".sql",".sh"}
+def _caminho_projeto(caminho):
+    p=(RAIZ_PROJETO/str(caminho)).resolve()
+    try:p.relative_to(RAIZ_PROJETO.resolve())
+    except ValueError:raise ValueError("Caminho fora da pasta do projeto.")
+    if any(x in IGNORAR for x in p.relative_to(RAIZ_PROJETO).parts):raise ValueError("Acesso a pasta protegida recusado.")
+    if p.is_symlink():raise ValueError("Links simbólicos não são permitidos.")
+    if p.name.lower().startswith(".env") or any(k in p.name.lower() for k in ("secret","credential","password","token")):raise ValueError("Arquivo protegido.")
+    return p
 def listar_arquivos(caminho="."):
-    pasta, erro = _caminho_projeto(caminho)
-    if erro:
-        return erro
-    if not pasta.exists():
-        return f"Não encontrei {caminho} dentro do projeto."
-    if pasta.is_file():
-        return str(pasta.relative_to(RAIZ_PROJETO))
-
-    itens = []
-    for arquivo in _iterar_arquivos(pasta):
-        itens.append(str(arquivo.relative_to(RAIZ_PROJETO)))
-        if len(itens) >= 200:
-            itens.append("Lista limitada aos primeiros 200 arquivos.")
-            break
-    return "\n".join(itens) if itens else "Não encontrei arquivos de texto nessa pasta."
-
-
-def buscar_texto(termo, caminho="."):
-    termo = str(termo or "").strip()
-    if not termo:
-        return "Informe o texto que devo procurar."
-    if len(termo) > 300:
-        return "O texto de busca é longo demais."
-
-    pasta, erro = _caminho_projeto(caminho)
-    if erro:
-        return erro
-    if not pasta.exists():
-        return f"Não encontrei {caminho} dentro do projeto."
-
-    resultados = []
-    alvo = termo.casefold()
-    for arquivo in _iterar_arquivos(pasta):
+    try:p=_caminho_projeto(caminho); itens=[str(x.relative_to(RAIZ_PROJETO)) for x in p.rglob("*") if x.is_file() and not x.is_symlink() and x.suffix.lower() in EXTENSOES and not any(y in IGNORAR for y in x.relative_to(RAIZ_PROJETO).parts)]
+    except Exception as e:return f"Não foi possível listar: {e}"
+    return "\n".join(itens[:500]) or "Nenhum arquivo de texto encontrado."
+def buscar_texto(termo,caminho="."):
+    try:p=_caminho_projeto(caminho)
+    except Exception as e:return str(e)
+    achados=[]
+    arquivos=[p] if p.is_file() else p.rglob("*")
+    for f in arquivos:
+        if not f.is_file() or f.is_symlink() or f.suffix.lower() not in EXTENSOES or any(y in IGNORAR for y in f.relative_to(RAIZ_PROJETO).parts):continue
         try:
-            if arquivo.stat().st_size > 500_000:
-                continue
-            linhas = arquivo.read_text(encoding="utf-8").splitlines()
-        except (OSError, UnicodeError):
-            continue
-        for numero, linha in enumerate(linhas, start=1):
-            if alvo in linha.casefold():
-                trecho = linha.strip()[:240]
-                resultados.append(
-                    f"{arquivo.relative_to(RAIZ_PROJETO)}:{numero}: {trecho}"
-                )
-                if len(resultados) >= 40:
-                    resultados.append("Busca limitada aos primeiros 40 resultados.")
-                    return "\n".join(resultados)
-    return "\n".join(resultados) if resultados else "Não encontrei esse texto no projeto."
-
-
+            for n,l in enumerate(f.read_text(encoding="utf-8").splitlines(),1):
+                if str(termo).casefold() in l.casefold():achados.append(f"{f.relative_to(RAIZ_PROJETO)}:{n}: {l[:300]}")
+        except (OSError,UnicodeError):pass
+        if len(achados)>=100:break
+    return "\n".join(achados) or "Nenhuma ocorrência encontrada."
 def ler_arquivo(caminho):
-    arquivo, erro = _caminho_projeto(caminho)
-    if erro:
-        return erro
-    if not arquivo.is_file():
-        return f"Não encontrei o arquivo {caminho}."
-    if arquivo.suffix.casefold() not in EXTENSOES_TEXTO:
-        return "Só posso ler arquivos de texto e código."
     try:
-        if arquivo.stat().st_size > 500_000:
-            return "O arquivo é grande demais para abrir de uma vez."
-        linhas = arquivo.read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeError) as erro_leitura:
-        return f"Não consegui ler o arquivo: {erro_leitura}"
-
-    conteudo = "\n".join(f"{n:4}: {linha}" for n, linha in enumerate(linhas, 1))
-    return conteudo[:24_000] or "O arquivo está vazio."
-
-
+        p = _caminho_projeto(caminho)
+        if not p.is_file() or p.suffix.lower() not in EXTENSOES:
+            return "Arquivo inválido ou não permitido."
+        texto = p.read_text(encoding="utf-8")
+        return texto if len(texto) <= 30000 else "Arquivo grande demais para edição integral por esta ferramenta."
+    except Exception as e:return f"Não foi possível ler: {e}"
 def gravar_arquivo(caminho, conteudo, confirmacao, motivo=""):
-    arquivo, erro = _caminho_projeto(caminho)
-    if erro:
-        return erro
-    if arquivo.suffix.casefold() not in EXTENSOES_TEXTO:
-        return "Só posso criar ou alterar arquivos de texto e código."
-    if not isinstance(conteudo, str):
-        return "O conteúdo precisa ser texto."
-    if len(conteudo) > 100_000:
-        return "A alteração é grande demais para uma única operação. Divida em partes menores."
-    if arquivo.exists() and not arquivo.is_file():
-        return "O destino existe, mas não é um arquivo."
-
+    import ast
+    import json
+    import uuid
+    from datetime import datetime
     try:
-        anterior = arquivo.read_text(encoding="utf-8") if arquivo.exists() else ""
-    except (OSError, UnicodeError) as erro_leitura:
-        return f"Não consegui preparar a alteração: {erro_leitura}"
-    if anterior == conteudo:
-        return "O arquivo já contém esse conteúdo; nenhuma alteração foi feita."
-
-    if confirmacao is None or not confirmacao.pedir(
-        "Alteração no projeto",
-        str(motivo or "").strip() or f"O JARVIS quer gravar {arquivo.relative_to(RAIZ_PROJETO)}.",
-        f"Arquivo solicitado: {arquivo.relative_to(RAIZ_PROJETO)}",
+        p = _caminho_projeto(caminho)
+        if p.suffix.lower() not in EXTENSOES or p.is_dir():
+            return "Tipo de arquivo não permitido."
+        conteudo = str(conteudo)
+        if p.suffix.lower() == ".py":
+            ast.parse(conteudo, filename=str(p))
+    except (ValueError, SyntaxError, OSError) as erro:
+        return f"Alteração recusada na validação: {erro}"
+    if not confirmacao or not confirmacao.pedir(
+        "Gravar arquivo", motivo or f"Gravar {p.name}",
+        str(p) + ("\nA alteração Python será testada e revertida se os testes falharem." if p.suffix.lower() == ".py" else "")
     ):
-        return "Alteração cancelada; o arquivo não foi modificado."
-
+        return "Gravação cancelada."
     try:
-        arquivo.parent.mkdir(parents=True, exist_ok=True)
-        arquivo.write_text(conteudo, encoding="utf-8", newline="")
-    except OSError as erro_escrita:
-        return f"Não consegui gravar o arquivo: {erro_escrita}"
-    return f"Alteração gravada em {arquivo.relative_to(RAIZ_PROJETO)}."
+        historico = RAIZ_PROJETO / "backups" / "alteracoes" / uuid.uuid4().hex
+        historico.mkdir(parents=True)
+        relativo = p.relative_to(RAIZ_PROJETO)
+        existia = p.exists()
+        if existia:
+            (historico / "anterior").write_bytes(p.read_bytes())
+        (historico / "registro.json").write_text(json.dumps({
+            "arquivo": str(relativo), "existia": existia, "motivo": str(motivo),
+            "data": datetime.now().isoformat(timespec="seconds"),
+            "validacao": "sintaxe Python" if p.suffix.lower() == ".py" else "tipo de arquivo"
+        }, ensure_ascii=False, indent=2), encoding="utf-8")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(p.suffix + ".tmp")
+        tmp.write_text(conteudo, encoding="utf-8")
+        tmp.replace(p)
+        if p.suffix.lower() == ".py":
+            import subprocess
+            import sys
+            try:
+                teste = subprocess.run(
+                    [sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests"],
+                    cwd=RAIZ_PROJETO, capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=120,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                )
+                codigo, saida = teste.returncode, teste.stdout + teste.stderr
+            except (OSError, subprocess.TimeoutExpired) as erro:
+                codigo, saida = -1, str(erro)
+            registro = historico / "teste.json"
+            registro.write_text(json.dumps({"codigo": codigo, "saida": saida[-5000:]},
+                                           ensure_ascii=False, indent=2), encoding="utf-8")
+            if codigo != 0:
+                if existia:
+                    p.write_bytes((historico / "anterior").read_bytes())
+                else:
+                    p.unlink()
+                return f"Testes falharam. Alteração revertida. Registro: {historico.name}"
+        return f"Alteração gravada em {relativo}. Cópia de reversão: {historico.name}"
+    except OSError as erro:
+        return f"Falha ao gravar: {erro}"
 
 
-def substituir_trecho(caminho, trecho_antigo, trecho_novo, confirmacao, motivo=""):
-    """Altera um trecho único de um arquivo de código dentro do projeto."""
-    arquivo, erro = _caminho_projeto(caminho)
-    if erro:
-        return erro
-    if not arquivo.is_file() or arquivo.suffix.casefold() not in EXTENSOES_TEXTO:
-        return "Só posso substituir trechos em arquivos de texto existentes do projeto."
-    if not isinstance(trecho_antigo, str) or not trecho_antigo:
-        return "O trecho original precisa ser informado exatamente como aparece no arquivo."
-    if not isinstance(trecho_novo, str) or len(trecho_novo) > 100_000:
-        return "O novo trecho precisa ser texto com até 100 mil caracteres."
-
+def reverter_alteracao(identificador, confirmacao):
+    import json
+    import re
+    if not re.fullmatch(r"[0-9a-f]{32}", str(identificador)):
+        return "Identificador de reversão inválido."
+    pasta = RAIZ_PROJETO / "backups" / "alteracoes" / identificador
     try:
-        if arquivo.stat().st_size > 500_000:
-            return "O arquivo é grande demais para editar por substituição de trecho."
-        conteudo = arquivo.read_text(encoding="utf-8")
-    except (OSError, UnicodeError) as erro_leitura:
-        return f"Não consegui ler o arquivo para editar: {erro_leitura}"
+        registro = json.loads((pasta / "registro.json").read_text(encoding="utf-8"))
+        alvo = _caminho_projeto(registro["arquivo"])
+        if not confirmacao or not confirmacao.pedir("Reverter alteração", "Restaurar a versão anterior?", str(alvo)):
+            return "Reversão cancelada."
+        if registro["existia"]:
+            alvo.write_bytes((pasta / "anterior").read_bytes())
+        elif alvo.is_file():
+            alvo.unlink()
+        return "Alteração revertida."
+    except (OSError, ValueError, KeyError) as erro:
+        return f"Não foi possível reverter: {erro}"
 
-    ocorrencias = conteudo.count(trecho_antigo)
-    if ocorrencias != 1:
-        if ocorrencias == 0:
-            return "Não encontrei o trecho original exatamente como foi fornecido; nada foi alterado."
-        return f"O trecho aparece {ocorrencias} vezes; nada foi alterado para evitar mudanças ambíguas."
 
-    novo_conteudo = conteudo.replace(trecho_antigo, trecho_novo, 1)
-    if novo_conteudo == conteudo:
-        return "O arquivo já contém a alteração solicitada."
-
-    relativo = str(arquivo.relative_to(RAIZ_PROJETO))
-    if confirmacao is None or not confirmacao.pedir(
-        "Edição do projeto JARVIS",
-        str(motivo or "Alteração solicitada pelo usuário."),
-        f"Arquivo: {relativo}",
+def testar_alteracoes(confirmacao):
+    import json
+    import subprocess
+    import sys
+    from datetime import datetime
+    if not confirmacao or not confirmacao.pedir(
+        "Testar projeto", "Executar os testes locais do JARVIS?",
+        "Os testes executam código da pasta tests e podem levar algum tempo."
     ):
-        return "Alteração cancelada; o arquivo não foi modificado."
-
-    try:
-        arquivo.write_text(novo_conteudo, encoding="utf-8", newline="")
-    except OSError as erro_escrita:
-        return f"Não consegui gravar a alteração: {erro_escrita}"
-    return f"Trecho atualizado em {relativo}."
-
-
-def executar_comando(comando, confirmacao, motivo=""):
-    comando = str(comando or "").strip()
-    if not comando:
-        return "Informe o comando que devo executar."
-    if len(comando) > 2_000:
-        return "O comando é longo demais para ser executado pelo agente."
-    if confirmacao is None or not confirmacao.pedir(
-        "Comando do projeto",
-        str(motivo or "").strip() or "O JARVIS quer executar este comando no PowerShell.",
-        f"Pasta de trabalho: {RAIZ_PROJETO}\n\n{comando}",
-    ):
-        return "Comando cancelado; nada foi executado."
-
+        return "Testes cancelados."
     try:
         resultado = subprocess.run(
-            [
-                "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive",
-                "-Command", "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; " + comando,
-            ],
-            cwd=str(RAIZ_PROJETO),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=120,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            [sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests"],
+            cwd=RAIZ_PROJETO, capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=120, creationflags=getattr(__import__("subprocess"), "CREATE_NO_WINDOW", 0)
         )
-    except subprocess.TimeoutExpired:
-        return "O comando passou do limite de dois minutos e foi interrompido."
-    except OSError as erro_execucao:
-        return f"Não consegui iniciar o comando: {erro_execucao}"
-
-    saidas = [parte.strip() for parte in (resultado.stdout, resultado.stderr) if parte.strip()]
-    saida = "\n".join(saidas)[:8_000]
-    if resultado.returncode:
-        return f"O comando terminou com erro ({resultado.returncode}):\n{saida}"
-    return saida or "O comando foi concluído sem imprimir resultado."
+        pasta = RAIZ_PROJETO / "backups" / "alteracoes"
+        pasta.mkdir(parents=True, exist_ok=True)
+        saida = (resultado.stdout + "\n" + resultado.stderr)[-5000:]
+        (pasta / "ultimo_teste.json").write_text(json.dumps({
+            "data": datetime.now().isoformat(timespec="seconds"),
+            "codigo": resultado.returncode, "saida": saida
+        }, ensure_ascii=False, indent=2), encoding="utf-8")
+        return ("Testes passaram. " if resultado.returncode == 0 else "Testes falharam. ") + saida
+    except (OSError, subprocess.TimeoutExpired) as erro:
+        return f"Não foi possível concluir os testes: {erro}"
+def substituir_trecho(caminho,trecho_antigo,trecho_novo,confirmacao,motivo=""):
+    atual=ler_arquivo(caminho)
+    if atual.startswith(("Não foi possível", "Arquivo inválido", "Arquivo grande demais")):return atual
+    if not trecho_antigo or atual.count(trecho_antigo)!=1:return "O trecho antigo precisa existir exatamente uma vez; nenhuma alteração foi feita."
+    return gravar_arquivo(caminho,atual.replace(trecho_antigo,trecho_novo,1),confirmacao,motivo)
+def executar_comando(comando,confirmacao,motivo=""):
+    return "Execução de comandos do projeto não foi habilitada nesta reconstrução; use uma etapa explícita e revisada."

@@ -61,7 +61,7 @@ def extrair_pesquisa(comando):
     return (navegador, consulta) if consulta else (navegador, "")
 
 
-def executar_acao_windows(comando):
+def executar_acao_windows(comando, confirmacao=None):
     """Executa comandos de sessão apenas para frases explícitas e inequívocas."""
     if sys.platform != "win32":
         return None
@@ -85,6 +85,13 @@ def executar_acao_windows(comando):
         acao = "bloquear"
     else:
         return None
+
+    if confirmacao is None or not confirmacao.pedir(
+        "Ação no Windows",
+        f"O JARVIS recebeu o pedido para {acao} o computador.",
+        "Ações de sessão podem fechar programas ou interromper seu trabalho.",
+    ):
+        return "Ação cancelada."
 
     try:
         if acao == "bloquear":
@@ -116,12 +123,12 @@ def executar_acao_windows(comando):
     return "O computador será desligado em 60 segundos. Para cancelar, diga “cancelar desligamento”." if acao == "desligar" else "O computador será reiniciado em 60 segundos."
 
 
-def executar(comando):
+def executar(comando, confirmacao=None):
 
     comando = corrigir_transcricao(comando).lower().strip()
     comando_normalizado = normalizar_comando(comando)
 
-    resposta_sessao = executar_acao_windows(comando_normalizado)
+    resposta_sessao = executar_acao_windows(comando_normalizado, confirmacao)
     if resposta_sessao:
         return resposta_sessao
 
@@ -180,7 +187,7 @@ def executar(comando):
             return "Para fechar uma aba, diga qual navegador está usando ou peça para fechar o navegador inteiro."
         if nome in ("navegador", "browser"):
             return "Qual navegador devo fechar: Brave, Chrome, Edge ou Firefox?"
-        return fechar_programa(nome)
+        return fechar_programa(nome, confirmacao)
 
     # ===========================
     # HORAS

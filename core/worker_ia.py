@@ -28,11 +28,11 @@ class WorkerIA(QObject):
 
             resposta = self.inteligencia.perguntar(comando, origem_voz=origem_voz)
 
-            if getattr(self.inteligencia, "atualizou_manchetes", False):
-                self.manchetes.emit(self.inteligencia.ultimas_manchetes)
+            processador = getattr(self.inteligencia, "motor", self.inteligencia)
+            if getattr(processador, "atualizou_manchetes", False):
+                self.manchetes.emit(processador.ultimas_manchetes)
 
-            if resposta:
-                self.resposta.emit(resposta)
+            self.resposta.emit(resposta or "Não consegui interpretar esse pedido. Qual resultado você espera?")
 
         except Exception as e:
             print(f"Erro na inteligência: {e}")

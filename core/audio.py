@@ -1,295 +1,451 @@
-import re
+"""Sistema de captura e reconhecimento de áudio do J.A.R.V.I.S."""
+
+import os
 import time
-from collections import Counter
+import queue
+import threading
+import unicodedata
+from collections import deque
 
 import numpy as np
-import config as configuracao
 
 from config import (
     AUDIO_DEVICE,
-    IDIOMA,
-    LIMIAR_VOZ,
+    AUDIO_DEVICE_NOME,
     MODELO_WHISPER,
+    MODO_VOZ_RAPIDA,
+    TEMPO_ESPERA_FALA,
+    DURACAO_MAXIMA_FALA,
+    LIMIAR_VOZ,
     PAUSA_FINAL,
-    TEMPO_GRAVACAO,
+    PRE_AUDIO_MS,
+    LIMIAR_PALMA_PICO,
+    LIMIAR_PALMA_CREST,
 )
-from modules.util import corrigir_transcricao
 
+# Compatibilidade com versões anteriores da configuração.
+MODELO_WHISPER_ATIVO = (
+    getattr(
+        __import__("config"),
+        "MODELO_WHISPER_ATIVO",
+        "tiny" if MODO_VOZ_RAPIDA else MODELO_WHISPER,
+    )
+)
 
-COMANDO_DUAS_PALMAS = "__JARVIS_DUAS_PALMAS__"
-LIMIAR_PALMA_PICO = float(getattr(configuracao, "LIMIAR_PALMA_PICO", 0.06))
-LIMIAR_PALMA_CREST = float(getattr(configuracao, "LIMIAR_PALMA_CREST", 3.0))
-INTERVALO_PALMAS = float(getattr(configuracao, "INTERVALO_PALMAS", 1.5))
-MODO_VOZ_RAPIDA = bool(getattr(configuracao, "MODO_VOZ_RAPIDA", False))
-MODELO_WHISPER_ATIVO = "base" if MODO_VOZ_RAPIDA else MODELO_WHISPER
+COMANDO_DUAS_PALMAS = "__DUAS_PALMAS__"
+
+TAXA_AMOSTRAGEM = 16000
+CANAIS = 1
+TAMANHO_BLOCO = 1024
+INTERVALO_PALMAS = 1.5
 
 
 class Audio:
+    """Gerencia o microfone e transforma fala em texto."""
 
     def __init__(self):
-
         print("Carregando Whisper...")
+
         self.modelo = None
         self.sd = None
         self.erro = None
 
+        self._stream = None
+        self._fila = queue.Queue()
+        self._lock = threading.RLock()
+        self._encerrando = False
+
+        self._ultimo_gesto = 0.0
+        self._primeira_palma = None
+
         try:
             import sounddevice as sd
+            import torch
             import whisper
 
             self.sd = sd
+
             try:
-                self.modelo = whisper.load_model(MODELO_WHISPER_ATIVO)
+                torch.set_num_threads(
+                    max(1, min(4, (os.cpu_count() or 4) // 2))
+                )
+            except Exception:
+                pass
+
+            try:
+                self.modelo = whisper.load_model(
+                    MODELO_WHISPER_ATIVO
+                )
                 modelo_carregado = MODELO_WHISPER_ATIVO
+
             except Exception:
                 if MODELO_WHISPER_ATIVO == MODELO_WHISPER:
                     raise
+
                 self.modelo = whisper.load_model(MODELO_WHISPER)
                 modelo_carregado = MODELO_WHISPER
-                print(f"⚠ Whisper base indisponível; usando Whisper {MODELO_WHISPER}.")
-            print(f"✓ Sistema de áudio carregado (Whisper {modelo_carregado}).")
+
+                print(
+                    f"⚠ Modelo alternativo carregado: "
+                    f"Whisper {MODELO_WHISPER}."
+                )
+
+            print(
+                f"✓ Sistema de reconhecimento carregado "
+                f"(Whisper {modelo_carregado})."
+            )
+
         except Exception as erro:
             self.erro = str(erro)
-            print(f"Áudio indisponível: {erro}")
+            print(f"⚠ Reconhecimento de áudio indisponível: {erro}")
+
+    # ==========================================================
+    # DISPONIBILIDADE
+    # ==========================================================
+
+    @property
+    def modulos_disponiveis(self):
+        """Indica se os módulos de reconhecimento foram carregados."""
+        return self.modelo is not None and self.sd is not None
 
     @property
     def disponivel(self):
-        return self.modelo is not None and self.sd is not None
-
-    @staticmethod
-    def _pontuacao_transcricao(resultado):
-        segmentos = resultado.get("segments") or []
-        confiancas = [
-            float(segmento["avg_logprob"])
-            for segmento in segmentos
-            if segmento.get("avg_logprob") is not None
-        ]
-        silencios = [
-            float(segmento["no_speech_prob"])
-            for segmento in segmentos
-            if segmento.get("no_speech_prob") is not None
-        ]
-        if not confiancas:
-            return None
-        media = sum(confiancas) / len(confiancas)
-        media_silencio = sum(silencios) / len(silencios) if silencios else 0.0
-        return media - (0.25 * media_silencio)
-
-    @staticmethod
-    def _transcricao_repetitiva(texto):
-        palavras = re.findall(r"\w+", str(texto).casefold())
-        if len(palavras) < 12:
+        """Verifica se existe um dispositivo de entrada utilizável."""
+        if not self.modulos_disponiveis:
             return False
 
-        contagens = Counter(palavras)
-        if contagens.most_common(1)[0][1] >= max(8, len(palavras) * 0.4):
-            return True
+        try:
+            dispositivos = self.sd.query_devices()
 
-        pares = Counter(zip(palavras, palavras[1:]))
-        return any(
-            repeticoes >= 4 and repeticoes * 2 >= len(palavras) * 0.5
-            for repeticoes in pares.values()
-        )
+            return any(
+                dispositivo.get("max_input_channels", 0) > 0
+                for dispositivo in dispositivos
+            )
 
-    def ouvir(self):
+        except Exception:
+            return False
 
-        if not self.disponivel:
-            raise RuntimeError(self.erro or "Os módulos de áudio não estão disponíveis.")
-
-        print("\n🎤 Ouvindo...")
-        taxa = 16000
-        duracao_bloco = 0.02
-        quadros_bloco = int(taxa * duracao_bloco)
-        limiar_voz = LIMIAR_VOZ
-        pausa_final = min(PAUSA_FINAL, 0.85)
-        espera_inicial = 4.0
-        blocos = []
-        pre_audio = []
-        falando = False
-        silencio = 0.0
-        ruido_ambiente = 0.0
-        blocos_calibracao = 0
-        inicio_gravacao = time.monotonic()
-        primeira_palma = None
-        ignorar_voz_ate = 0.0
-
-        # Mede o ruído do ambiente e guarda áudio anterior à fala para preservar
-        # o começo de palavras, mesmo quando o volume da voz é baixo.
-        with self.sd.InputStream(
-            samplerate=taxa,
-            channels=1,
-            dtype="float32",
-            device=AUDIO_DEVICE,
-            blocksize=quadros_bloco,
-        ) as stream:
-            while time.monotonic() - inicio_gravacao < TEMPO_GRAVACAO:
-                bloco, _ = stream.read(quadros_bloco)
-                bloco = bloco.reshape(-1).copy()
-                energia = float(np.sqrt(np.mean(bloco * bloco)))
-                pico = float(np.max(np.abs(bloco)))
-                agora = time.monotonic()
-
-                if blocos_calibracao >= 6:
-                    limiar_pico = max(
-                        LIMIAR_PALMA_PICO,
-                        ruido_ambiente * 5,
-                        limiar_voz * 20,
-                    )
-                    limiar_energia = max(0.003, ruido_ambiente * 1.5, limiar_voz * 1.2)
-                    crista = pico / max(energia, 1e-6)
-                    impulso = (
-                        pico >= limiar_pico
-                        and energia >= limiar_energia
-                        and crista >= LIMIAR_PALMA_CREST
-                    )
-                    if impulso:
-                        intervalo = (
-                            agora - primeira_palma
-                            if primeira_palma is not None
-                            else None
-                        )
-                        if primeira_palma is None or intervalo > INTERVALO_PALMAS:
-                            primeira_palma = agora
-                        elif intervalo >= 0.18:
-                            return COMANDO_DUAS_PALMAS
-
-                        # Não deixe o estalo isolado virar fala para o Whisper.
-                        blocos.clear()
-                        pre_audio.clear()
-                        falando = False
-                        silencio = 0.0
-                        ignorar_voz_ate = agora + 0.10
-                        continue
-
-                    if (
-                        primeira_palma is not None
-                        and agora - primeira_palma > INTERVALO_PALMAS
-                    ):
-                        primeira_palma = None
-
-                if agora < ignorar_voz_ate:
-                    continue
-
-                if not falando:
-                    pre_audio.append(bloco)
-                    pre_audio = pre_audio[-15:]
-
-                    if blocos_calibracao < 6:
-                        if energia < limiar_voz:
-                            ruido_ambiente = (
-                                energia
-                                if blocos_calibracao == 0
-                                else (ruido_ambiente * 0.7) + (energia * 0.3)
-                            )
-                        blocos_calibracao += 1
-                    elif energia < limiar_voz:
-                        ruido_ambiente = (ruido_ambiente * 0.95) + (energia * 0.05)
-
-                    limiar_inicio = max(
-                        limiar_voz,
-                        min(ruido_ambiente * 1.8, limiar_voz * 1.25),
-                    )
-                    if energia >= limiar_inicio:
-                        blocos.extend(pre_audio)
-                        falando = True
-                else:
-                    blocos.append(bloco)
-                    limiar_fim = max(
-                        limiar_voz * 0.55,
-                        min(ruido_ambiente * 1.25, limiar_voz * 0.9),
-                    )
-                    if energia < limiar_fim:
-                        silencio += duracao_bloco
-                    else:
-                        silencio = 0.0
-
-                    if silencio >= pausa_final:
-                        break
-
-                if (
-                    not falando
-                    and agora - inicio_gravacao >= espera_inicial
-                    and primeira_palma is None
-                ):
-                    break
-
-        if not blocos:
-            print("⚠ Nenhuma fala reconhecida.")
-            return ""
-
-        audio = np.concatenate(blocos).astype(np.float32, copy=False)
-
-        tempo_gravacao = round(time.monotonic() - inicio_gravacao, 2)
-        print(f"⏱ Tempo de gravação: {tempo_gravacao}s")
-
-        inicio_whisper = time.monotonic()
+    def listar_microfones(self):
+        """Retorna os dispositivos que possuem entrada de áudio."""
+        if self.sd is None:
+            return []
 
         try:
+            dispositivos = self.sd.query_devices()
 
-            prompt = (
-                "Conversa em português do Brasil. O assistente se chama Jarvis. "
-                "Comandos e termos comuns: mostrar o sistema, consultar CPU, memória RAM, "
-                "bateria e disco; me fale das notícias; abrir e fechar programas; "
-                "abra o Brave e pesquise sobre algo; computador, Windows, Brave, Chrome, "
-                "navegador, pesquisar, arquivos, código e sistema."
-            )
-            opcoes = {
-                "language": IDIOMA,
-                "fp16": False,
-                "condition_on_previous_text": False,
-                "initial_prompt": prompt,
-            }
-            resultado = self.modelo.transcribe(
-                audio,
-                **opcoes,
-                temperature=(0.0, 0.2, 0.4),
+            return [
+                dispositivo
+                for dispositivo in dispositivos
+                if dispositivo.get("max_input_channels", 0) > 0
+            ]
+
+        except Exception:
+            return []
+
+    # ==========================================================
+    # DISPOSITIVO
+    # ==========================================================
+
+    def _selecionar_dispositivos(self):
+        """Organiza os dispositivos possíveis para captura."""
+
+        dispositivos = self.listar_microfones()
+        candidatos = []
+
+        nome_configurado = str(AUDIO_DEVICE_NOME or "").casefold()
+
+        # Primeiro tenta localizar pelo nome.
+        if nome_configurado:
+            for dispositivo in dispositivos:
+                nome = str(dispositivo.get("name", "")).casefold()
+
+                if nome_configurado in nome:
+                    candidatos.append(dispositivo["index"])
+
+        # Depois tenta pelo índice configurado.
+        try:
+            indice = int(AUDIO_DEVICE)
+
+            for dispositivo in dispositivos:
+                if dispositivo["index"] == indice:
+                    candidatos.append(indice)
+                    break
+
+        except (TypeError, ValueError):
+            pass
+
+        # Por último, tenta os demais microfones disponíveis.
+        for dispositivo in dispositivos:
+            indice = dispositivo["index"]
+
+            if indice not in candidatos:
+                candidatos.append(indice)
+
+        # None representa o dispositivo padrão do sistema.
+        candidatos.append(None)
+
+        return candidatos
+
+    def _abrir_stream(self):
+        """Abre o microfone usando o primeiro dispositivo compatível."""
+
+        if not self.modulos_disponiveis:
+            raise RuntimeError(
+                "Os módulos de reconhecimento de áudio não estão disponíveis."
             )
 
-            pontuacao = self._pontuacao_transcricao(resultado)
-            texto_bruto = resultado.get("text", "").strip()
-            if not texto_bruto or pontuacao is not None and pontuacao < -0.75:
-                print("⚠ Transcrição incerta; tentando reconhecer a fala novamente.")
+        with self._lock:
+            if self._stream is not None:
+                return
+
+            self._fila = queue.Queue()
+
+            ultimo_erro = None
+
+            for dispositivo in self._selecionar_dispositivos():
                 try:
-                    alternativa = self.modelo.transcribe(
-                        audio,
-                        **opcoes,
-                        temperature=0.0,
-                        beam_size=3,
+                    stream = self.sd.InputStream(
+                        samplerate=TAXA_AMOSTRAGEM,
+                        channels=CANAIS,
+                        dtype="float32",
+                        blocksize=TAMANHO_BLOCO,
+                        device=dispositivo,
+                        callback=self._receber_audio,
                     )
-                    pontuacao_alternativa = self._pontuacao_transcricao(alternativa)
-                    texto_alternativo = alternativa.get("text", "").strip()
-                    if (
-                        not texto_bruto
-                        or pontuacao_alternativa is not None
-                        and (pontuacao is None or pontuacao_alternativa > pontuacao)
-                    ):
-                        texto_bruto = texto_alternativo
-                except Exception as erro_retentativa:
-                    print(f"⚠ Nova tentativa de transcrição indisponível: {erro_retentativa}")
 
-            if self._transcricao_repetitiva(texto_bruto):
-                texto_bruto = ""
-                print("⚠ Transcrição repetitiva; ignorando o possível ruído.")
+                    stream.start()
+                    self._stream = stream
+                    self.erro = None
 
-            texto = corrigir_transcricao(texto_bruto)
+                    return
 
-        except Exception as erro:
+                except Exception as erro:
+                    ultimo_erro = erro
 
-            print(f"❌ Erro no Whisper: {erro}")
+            self.erro = str(ultimo_erro or "Nenhum microfone disponível.")
 
-            texto = ""
+            raise RuntimeError(
+                f"Não foi possível abrir o microfone: {self.erro}"
+            )
 
-        finally:
-            tempo_whisper = round(time.monotonic() - inicio_whisper, 2)
+    def _receber_audio(self, entrada, quantidade, tempo, status):
+        """Recebe os blocos de áudio enviados pelo SoundDevice."""
 
-        print(f"🧠 Tempo do Whisper: {tempo_whisper}s")
+        if self._encerrando:
+            return
 
-        if texto:
+        if status:
+            pass
 
-            print(f"👤 Você: {texto}")
+        try:
+            bloco = np.asarray(entrada, dtype=np.float32).copy()
 
-        else:
+            if bloco.ndim > 1:
+                bloco = bloco.mean(axis=1)
 
-            print("⚠ Nenhuma fala reconhecida.")
+            self._fila.put_nowait(bloco)
+
+        except queue.Full:
+            pass
+
+    # ==========================================================
+    # CONTROLE DO STREAM
+    # ==========================================================
+
+    def pausar(self):
+        """Fecha a captura atual sem encerrar o reconhecimento."""
+
+        with self._lock:
+            stream = self._stream
+            self._stream = None
+
+        if stream is not None:
+            try:
+                stream.stop()
+            except Exception:
+                pass
+
+            try:
+                stream.close()
+            except Exception:
+                pass
+
+    def parar(self):
+        """Encerra definitivamente a captura de áudio."""
+
+        self._encerrando = True
+        self.pausar()
+
+        while not self._fila.empty():
+            try:
+                self._fila.get_nowait()
+            except queue.Empty:
+                break
+
+    # ==========================================================
+    # DETECÇÃO DE PALMAS
+    # ==========================================================
+
+    def _detectar_palma(self, bloco):
+        """Detecta duas palmas separadas por um intervalo curto."""
+
+        agora = time.monotonic()
+
+        pico = float(np.max(np.abs(bloco)))
+        rms = float(np.sqrt(np.mean(np.square(bloco))))
+
+        if rms <= 0:
+            return False
+
+        crest = pico / max(rms, 0.000001)
+
+        if (
+            pico < LIMIAR_PALMA_PICO
+            or crest < LIMIAR_PALMA_CREST
+        ):
+            if (
+                self._primeira_palma is not None
+                and agora - self._primeira_palma > INTERVALO_PALMAS
+            ):
+                self._primeira_palma = None
+
+            return False
+
+        if (
+            self._primeira_palma is not None
+            and agora - self._primeira_palma <= INTERVALO_PALMAS
+        ):
+            self._primeira_palma = None
+            self._ultimo_gesto = agora
+            return True
+
+        self._primeira_palma = agora
+        return False
+
+    # ==========================================================
+    # RECONHECIMENTO
+    # ==========================================================
+
+    def _normalizar_texto(self, texto):
+        """Remove espaços desnecessários e normaliza a transcrição."""
+
+        texto = str(texto or "").strip()
+        texto = " ".join(texto.split())
 
         return texto
+
+    def _transcrever(self, audio):
+        """Converte o áudio gravado em texto usando Whisper."""
+
+        if self.modelo is None:
+            return ""
+
+        audio = np.asarray(audio, dtype=np.float32)
+
+        if len(audio) < int(TAXA_AMOSTRAGEM * 0.25):
+            return ""
+
+        try:
+            resultado = self.modelo.transcribe(
+                audio,
+                language="pt",
+                fp16=False,
+                task="transcribe",
+                condition_on_previous_text=False,
+                verbose=False,
+            )
+
+            texto = resultado.get("text", "")
+            return self._normalizar_texto(texto)
+
+        except Exception as erro:
+            print(f"⚠ Erro na transcrição: {erro}")
+            return ""
+
+    def ouvir(self, continuar=None, ao_processar=None):
+        """
+        Escuta o microfone até detectar o fim de uma fala.
+
+        continuar:
+            Função que informa se a captura deve continuar.
+
+        ao_processar:
+            Função chamada quando uma fala é detectada.
+        """
+
+        if continuar is None:
+            continuar = lambda: True
+
+        if not self.modulos_disponiveis:
+            raise RuntimeError(
+                "O reconhecimento de áudio não foi inicializado."
+            )
+
+        self._abrir_stream()
+
+        pre_audio_blocos = max(
+            1,
+            int(
+                (PRE_AUDIO_MS / 1000)
+                * TAXA_AMOSTRAGEM
+                / TAMANHO_BLOCO
+            ),
+        )
+
+        pre_audio = deque(maxlen=pre_audio_blocos)
+        gravacao = []
+
+        falando = False
+        inicio_fala = None
+        ultimo_som = None
+
+        while continuar():
+            try:
+                bloco = self._fila.get(timeout=0.2)
+            except queue.Empty:
+                continue
+
+            if self._detectar_palma(bloco):
+                return COMANDO_DUAS_PALMAS
+
+            rms = float(np.sqrt(np.mean(np.square(bloco))))
+            agora = time.monotonic()
+
+            pre_audio.append(bloco)
+
+            if not falando:
+                if rms >= LIMIAR_VOZ:
+                    falando = True
+                    inicio_fala = agora
+                    ultimo_som = agora
+
+                    gravacao.extend(list(pre_audio))
+
+                    if ao_processar:
+                        try:
+                            ao_processar()
+                        except Exception:
+                            pass
+
+                continue
+
+            gravacao.append(bloco)
+
+            if rms >= LIMIAR_VOZ:
+                ultimo_som = agora
+
+            duracao = agora - inicio_fala
+            silencio = agora - ultimo_som
+
+            if (
+                silencio >= PAUSA_FINAL
+                or duracao >= DURACAO_MAXIMA_FALA
+            ):
+                break
+
+        if not continuar() or not gravacao:
+            return ""
+
+        audio_completo = np.concatenate(gravacao)
+
+        return self._transcrever(audio_completo)

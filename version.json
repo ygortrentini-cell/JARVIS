@@ -1,5 +1,5 @@
 {
-  "version": "0.5.5",
-  "mudancas": "O fluxo de áudio voltou a iniciar a gravação assim que a voz é detectada, não pausa entre ciclos vazios e o Whisper pode tentar uma segunda transcrição quando fica incerto. O Whisper small segue como padrão para português, e as palmas usam limiares ajustados.",
-  "aprendizados": "Filtros rígidos de volume e fala podiam descartar comandos válidos. A captura deve iniciar com o primeiro sinal claro e deixar a confiança do Whisper decidir quando repetir o reconhecimento."
+  "version": "0.6.0",
+  "mudancas": "A bancada ganhou vista explodida, comandos de edição e importação de modelos reais. A voz usa uma fila centralizada e consultas locais de data e hora.",
+  "aprendizados": "Modelos visuais precisam de dados físicos adicionais para avaliar funcionamento. A bancada informa quando a avaliação é indeterminada."
 }
