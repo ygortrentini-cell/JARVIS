@@ -1,6 +1,6 @@
 # J.A.R.V.I.S.
 
-Assistente pessoal para Windows, com conversa por texto e voz, comandos locais e um painel inspirado nas interfaces holográficas de ficção científica.
+Assistente inteligente jarvis para Windows, com conversa por texto e voz, comandos locais e um painel inspirado nas interfaces holográficas de ficção científica.
 
 ## Iniciar
 
